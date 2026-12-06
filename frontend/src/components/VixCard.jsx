@@ -27,8 +27,11 @@ const PRESETS = [
   { label: '1Y', days: 365 },
   { label: '3Y', days: 1095 },
   { label: '5Y', days: 1825 },
+  { label: '10Y', days: 3650 },
+  // Everything stored (Yahoo's ^VIX starts 1990-01-02); the backend caps ?days at 20000.
+  { label: 'Max', days: 20000 },
 ];
-const MAX_DAYS = 1825;
+const MAX_DAYS = 20000;
 
 // VIX regime by level — the conventional "fear gauge" bands.
 function regime(v) {
@@ -100,7 +103,8 @@ export default function VixCard({ reloadKey = 0 }) {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {PRESETS.map(p => (
-            <button key={p.label} className={`btn ${days === p.days ? '' : 'ghost'}`} onClick={() => { setDays(p.days); setDraft(String(p.days)); }}>
+            <button key={p.label} className={`btn ${days === p.days ? '' : 'ghost'}`} onClick={() => { setDays(p.days); setDraft(String(p.days)); }}
+              title={p.label === 'Max' ? t('All available history') : undefined}>
               {t(p.label)}
             </button>
           ))}

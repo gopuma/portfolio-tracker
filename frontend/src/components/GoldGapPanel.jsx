@@ -56,14 +56,25 @@ export default function GoldGapPanel({ reloadKey = 0 }) {
   const [krxHist, setKrxHist] = useState(null);
   const [intlHist, setIntlHist] = useState(null);
   const [fxHist, setFxHist] = useState(null);
+  const [fetching, setFetching] = useState(false);
+  const [fetchedAt, setFetchedAt] = useState(null);
+  const [liveErr, setLiveErr] = useState(null);
 
+  // Live prices: KRX from Naver, gold futures and USD/KRW from Yahoo. A failed refresh
+  // keeps the last numbers on screen and says so beside the button.
+  const load = () => {
+    setFetching(true);
+    return api.goldGap()
+      .then(d => { setData(d); setFetchedAt(new Date()); setLiveErr(null); setErr(null); })
+      .catch(e => { setData(prev => { if (!prev) setErr(e.message); else setLiveErr(e.message); return prev; }); })
+      .finally(() => setFetching(false));
+  };
   useEffect(() => {
-    const load = () => api.goldGap().then(setData).catch(e => setErr(e.message));
     load();
-    // Auto-refresh every 60s so live KRX prices stay current while market is open.
+    // Auto-refresh every 60s so the live prices stay current while the markets are open.
     const id = setInterval(load, 60_000);
     return () => clearInterval(id);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Full history for the chart and the 1Y/3Y/5Y/10Y averages, independent of the live data;
   // fetched again when the Overview bumps reloadKey.
@@ -143,15 +154,33 @@ export default function GoldGapPanel({ reloadKey = 0 }) {
   const liveDir = live?.direction;
   const liveColor = liveDir === 'RISING' ? 'up' : liveDir === 'FALLING' ? 'down' : '';
   const arrow = liveDir === 'RISING' ? '▲' : liveDir === 'FALLING' ? '▼' : '';
-  const statusPill = live?.market_status === 'OPEN'
+  const pill = open => (open
     ? <span className="pill green" style={{ marginLeft: 8 }}>{t('LIVE')}</span>
-    : <span className="pill" style={{ marginLeft: 8 }}>{t('CLOSE')}</span>;
+    : <span className="pill" style={{ marginLeft: 8 }}>{t('CLOSE')}</span>);
+  const statusPill = pill(live?.market_status === 'OPEN');
+  // Yahoo's quotes: 'REGULAR' while that market trades; otherwise the price is its last close.
+  const intlLive = intl.live, fxLive = fx.live;
+  const intlUp = intlLive?.change > 0 ? 'up' : intlLive?.change < 0 ? 'down' : '';
 
   return (
     <div className="panel">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <h2 style={{ margin: 0 }}>{t('Gold: KRX vs International')}</h2>
-        <AsOf date={lastDataDate} />
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <h2 style={{ margin: 0 }}>{t('Gold: KRX vs International')}</h2>
+          <AsOf date={lastDataDate} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {liveErr && <span style={{ fontSize: 12, color: 'var(--red)' }}>{t('Live prices failed: {err}', { err: liveErr })}</span>}
+          {fetchedAt && !liveErr && (
+            <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+              {t('Updated {time}', { time: fetchedAt.toLocaleTimeString(locale(), { hour12: false }) })}
+            </span>
+          )}
+          <button className="btn" onClick={load} disabled={fetching}
+            title={t('Fetch live KRX gold, gold futures and USD/KRW now (also refreshed every minute)')}>
+            {fetching ? t('Fetching…') : t('↻ Get live rates')}
+          </button>
+        </div>
       </div>
       <div className="grid-3" style={{ marginTop: 12 }}>
         <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -175,10 +204,18 @@ export default function GoldGapPanel({ reloadKey = 0 }) {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <div className="metric-label">{t('International (US Market)')}</div>
+          <div className="metric-label">{t('International (US Market)')} {intlLive ? pill(intlLive.market_state === 'REGULAR') : null}</div>
           <div className="metric">{fmtNum(intl.latest_usd_per_oz, 2)} <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>USD/oz</span></div>
-          <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
+          {intlLive?.change != null && (
+            <div style={{ fontSize: 12, marginTop: 2 }}>
+              <span className={intlUp}>{intlLive.change > 0 ? '▲' : intlLive.change < 0 ? '▼' : ''} {fmtNum(Math.abs(intlLive.change), 2)} ({fmtPct((intlLive.change_percent ?? 0) / 100)})</span>
+            </div>
+          )}
+          <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2 }}>
             {intl.display_name} · {intl.symbol}
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: 2 }}>
+            {intlLive?.time ? t('as of {time} KST', { time: fmtKstTime(intlLive.time) }) : t('Last stored close')}
           </div>
           <div style={{ fontSize: 12, marginTop: 4 }}>
             {t('30d:')} <span className={intl.return_30d > 0 ? 'up' : intl.return_30d < 0 ? 'down' : ''}>{fmtPct(intl.return_30d)}</span>
@@ -199,6 +236,7 @@ export default function GoldGapPanel({ reloadKey = 0 }) {
           <div className={`metric ${pctColor}`}>{fmtPct(pct)}</div>
           <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
             {fmtNum(gap?.premium_krw_per_g, 0)} KRW/g · USD/KRW {fmtNum(fx.krw_per_usd, 2)}
+            {fxLive ? ` (${fxLive.market_state === 'REGULAR' ? t('live') : t('latest close')})` : ` (${t('stored close')})`}
           </div>
           <div style={{ fontSize: 11, marginTop: 4, color: 'var(--text-dim)' }}>
             {t('30d return diff (both in KRW):')} <span className={gap?.return_30d_diff > 0 ? 'up' : 'down'}>{fmtPct(gap?.return_30d_diff)}</span>

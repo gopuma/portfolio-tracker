@@ -1,6 +1,7 @@
 import express from 'express';
 import { query } from '../db.js';
 import { fetchLiveKrxGold } from '../services/krxGoldFetcher.js';
+import { fetchQuotes } from '../services/priceFetcher.js';
 
 export const goldGapRouter = express.Router();
 
@@ -27,11 +28,14 @@ async function latestAndPrior(symbol, daysBack) {
 
 goldGapRouter.get('/', async (_req, res, next) => {
   try {
-    const [krx, intl, fx, liveKrxSettled] = await Promise.all([
+    const [krx, intl, fx, liveKrxSettled, quotes] = await Promise.all([
       latestAndPrior(KRX_SYMBOL, 30),
       latestAndPrior(INTL_SYMBOL, 30),
       latestAndPrior(FX_SYMBOL, 30),
       fetchLiveKrxGold().catch((e) => ({ error: e.message })),
+      // Live gold futures and USD/KRW from Yahoo, so the premium compares live KRX with a
+      // live international price instead of yesterday's close. {} if Yahoo fails.
+      fetchQuotes([INTL_SYMBOL, FX_SYMBOL]).catch(() => ({})),
     ]);
 
     if (!krx || !intl || !fx) {
@@ -42,8 +46,15 @@ goldGapRouter.get('/', async (_req, res, next) => {
     const krxEod = Number(krx.latest);
     // Prefer live KRX price if Naver returned a usable value; else fall back to DB EOD.
     const krxKrwPerG = liveKrx?.price_krw_per_g ?? krxEod;
-    const intlLatest = Number(intl.latest);
-    const fxLatest = Number(fx.latest);
+    // A Yahoo quote: live while that market trades (market_state 'REGULAR'), else its last close.
+    const liveOf = (q) => (q && q.price != null && Number(q.price) > 0 ? {
+      price: Number(q.price), time: q.time || null, market_state: q.market_state || null,
+      change: q.change ?? null, change_percent: q.change_percent ?? null,
+    } : null);
+    const liveIntl = liveOf(quotes[INTL_SYMBOL]);
+    const liveFx = liveOf(quotes[FX_SYMBOL]);
+    const intlLatest = liveIntl?.price ?? Number(intl.latest);
+    const fxLatest = liveFx?.price ?? Number(fx.latest);
 
     const ret30 = (l, p) => (l && p ? l / Number(p) - 1 : null);
     const krxRet30 = ret30(krxKrwPerG, krx.prior);
@@ -78,17 +89,20 @@ goldGapRouter.get('/', async (_req, res, next) => {
         return_30d_krw: intlRet30Krw,
         latest_krw_per_oz: intlKrwPerOz,
         latest_krw_per_g: intlKrwPerG,
+        eod_usd_per_oz: Number(intl.latest),
+        live: liveIntl, // null if Yahoo failed; the values above are then the stored close
       },
       fx: {
         symbol: fx.symbol,
         krw_per_usd: fxLatest,
         latest_date: fx.latest_date,
+        live: liveFx,
       },
       gap: {
         premium_krw_per_g: premiumKrwPerG,
         premium_pct: premiumPct,
         return_30d_diff: krxRet30 != null && intlRet30Krw != null ? krxRet30 - intlRet30Krw : null,
-        note: 'Premium = (KRX − Intl) per gram, KRW. Intl gold converted via GC=F × USD/KRW ÷ 31.1035. 30d return diff compares both in KRW.',
+        note: 'Premium = (KRX − Intl) per gram, KRW. Intl gold converted via GC=F × USD/KRW ÷ 31.1035, both live from Yahoo when available. 30d return diff compares both in KRW.',
       },
     });
   } catch (e) { next(e); }
