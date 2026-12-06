@@ -5,9 +5,9 @@ import { UPBIT_MARKETS, fetchLiveUpbit } from '../services/upbitFetcher.js';
 
 export const pricesRouter = express.Router();
 
-// Upper bound on ?days for the history endpoint (~55y) — past anything Yahoo
-// publishes, so it bounds the response without truncating a real series.
-export const MAX_PRICE_DAYS = 20000;
+// Upper bound on ?days for the history endpoint (~109y) — past the oldest series Yahoo
+// publishes (S&P 500 from 1927), so it bounds the response without truncating one.
+export const MAX_PRICE_DAYS = 40000;
 
 /**
  * Batch live quotes for several symbols in one Yahoo call. `?symbols=^GSPC,^DJI,...`

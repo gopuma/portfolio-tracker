@@ -7,6 +7,7 @@
  *   - FRED: DEXKOUS (KRW per USD, from 1981) and DEXJPUS (JPY per USD) to carry the
  *     exchange rates back before Yahoo's start in Dec 2003; DTB3 (3-month T-bill rate)
  *   - TBILL: a total-return index built from DTB3, for T-bill funds
+ *   - the Strategy Lab's indices and real leveraged funds (services/strategyLab.js)
  *   - KRX-GOLD-SPOT and UPBIT-KRW-BTC aren't on Yahoo, so their rows are copied from `prices`
  *
  * Safe to re-run: rows are upserted. Run it again now and then to extend the AI-boom
@@ -21,6 +22,7 @@ import '../src/env.js';
 import { pool, query } from '../src/db.js';
 import { fetchDailyBars } from '../src/services/priceFetcher.js';
 import { HISTORY_FROM, referenceSeries, tbillIndex } from '../src/services/historicalReplay.js';
+import { LAB_INDEXES, LAB_FUNDS } from '../src/services/strategyLab.js';
 
 const FRED = ['DEXKOUS', 'DEXJPUS', 'DTB3'];
 // Symbols whose history lives in `prices` (from Naver and Upbit), not on Yahoo.
@@ -79,7 +81,7 @@ async function run() {
   const held = (await query(
     `SELECT DISTINCT symbol FROM portfolio_holdings WHERE symbol NOT LIKE 'CASH:%' ORDER BY symbol`
   )).map(r => r.symbol);
-  const yahoo = [...new Set([...held, ...referenceSeries()])]
+  const yahoo = [...new Set([...held, ...referenceSeries(), ...LAB_INDEXES, ...LAB_FUNDS])]
     .filter(s => !s.startsWith('FRED:') && !NOT_ON_YAHOO.has(s))
     .filter(s => !wanted.length || wanted.includes(s));
 

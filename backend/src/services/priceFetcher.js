@@ -105,6 +105,11 @@ export async function fetchQuotes(symbols) {
         change_percent: q.regularMarketChangePercent ?? null,
       };
     }
+    // Yahoo answers a dollar pair asked for in short form under its long name (KRW=X comes
+    // back as USDKRW=X), which left the asked-for symbol without a live quote.
+    for (const s of symbols) {
+      if (!out[s] && /^[A-Z]{3}=X$/.test(s) && out[`USD${s}`]) out[s] = out[`USD${s}`];
+    }
     return out;
   } catch {
     return {};

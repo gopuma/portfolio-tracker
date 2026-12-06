@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Navigate, NavLink, Route, Routes } from 'react-router';
 import PortfolioOverview from './components/PortfolioOverview.jsx';
 import InstrumentDetail from './components/InstrumentDetail.jsx';
@@ -8,15 +9,25 @@ import PredictionsPage from './components/PredictionsPage.jsx';
 import AuditPage from './components/AuditPage.jsx';
 import Research from './components/Research.jsx';
 import StressTest from './components/StressTest.jsx';
+import StrategyLab from './components/StrategyLab.jsx';
 import Projection from './components/Projection.jsx';
 import { t, LanguageToggle } from './i18n.jsx';
 import { ThemeToggle } from './theme.jsx';
 
 export default function App() {
   const linkClass = ({ isActive }) => (isActive ? 'active' : '');
+  // The menu is sticky (styles.css): publish its height for whatever sticks below it.
+  const header = useRef(null);
+  useEffect(() => {
+    const el = header.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--header-h', `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
     <div className="app">
-      <header className="header">
+      <header className="header" ref={header}>
         <h1>{t('Portfolio Tracker')}</h1>
         <div className="header-right">
           <nav>
@@ -28,6 +39,9 @@ export default function App() {
             </NavLink>
             <NavLink to="/stress" className={linkClass}>
               {t('Stress Test')}
+            </NavLink>
+            <NavLink to="/strategy-lab" className={linkClass}>
+              {t('Strategy Lab')}
             </NavLink>
             <NavLink to="/financial-independence" className={linkClass}>
               {t('Retirement Simulator')}
@@ -54,6 +68,7 @@ export default function App() {
         <Route path="/portfolios/:id" element={<PortfolioDetail />} />
         <Route path="/portfolios/:id/review" element={<PortfolioReview />} />
         <Route path="/stress" element={<StressTest />} />
+        <Route path="/strategy-lab" element={<StrategyLab />} />
         <Route path="/financial-independence" element={<Projection />} />
         {/* The page's old addresses, kept so bookmarks still work. */}
         <Route path="/retirement" element={<Navigate to="/financial-independence" replace />} />

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { t, locale } from '../i18n.jsx';
+import IndexHistory from './IndexHistory.jsx';
 
 function fmtNum(n, d = 2) {
   if (n == null || isNaN(n)) return '–';
@@ -33,6 +34,8 @@ export default function IndexCards() {
   const [quotes, setQuotes] = useState(null);
   const [err, setErr] = useState(null);
   const [loading, setLoading] = useState(true);
+  // The index whose long-run chart is open below the cards (click a card; again to close).
+  const [open, setOpen] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -45,16 +48,21 @@ export default function IndexCards() {
     return () => { cancelled = true; clearInterval(t); };
   }, []);
 
+  const selected = INDICES.find(i => i.symbol === open);
   return (
-    <div className="grid-5">
-      {INDICES.map(i => (
-        <IndexCard key={i.symbol} {...i} quote={quotes?.[i.symbol]} loading={loading} err={err} />
-      ))}
-    </div>
+    <>
+      <div className="grid-5">
+        {INDICES.map(i => (
+          <IndexCard key={i.symbol} {...i} quote={quotes?.[i.symbol]} loading={loading} err={err}
+            selected={open === i.symbol} onSelect={() => setOpen(o => (o === i.symbol ? null : i.symbol))} />
+        ))}
+      </div>
+      {selected && <IndexHistory {...selected} onClose={() => setOpen(null)} />}
+    </>
   );
 }
 
-function IndexCard({ symbol, label, unit, quote, loading, err }) {
+function IndexCard({ symbol, label, unit, quote, loading, err, selected, onSelect }) {
   const price = quote?.price != null ? Number(quote.price) : null;
   const prev = quote?.previous_close != null ? Number(quote.previous_close) : null;
   const change = quote?.change != null ? Number(quote.change) : (price != null && prev != null ? price - prev : null);
@@ -62,8 +70,11 @@ function IndexCard({ symbol, label, unit, quote, loading, err }) {
   const color = change == null ? '' : change > 0 ? 'up' : change < 0 ? 'down' : '';
   const open = isOpen(quote);
 
+  const onKey = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } };
   return (
-    <div className="panel">
+    <div className={`panel ix-card${selected ? ' selected' : ''}`} role="button" tabIndex={0}
+      aria-pressed={selected} onClick={onSelect} onKeyDown={onKey}
+      title={t(selected ? 'Hide the history chart' : 'Show the history chart')}>
       <div className="metric-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
         <span>{t(label)}</span>
         <span style={{ fontSize: 10, color: 'var(--text-dim)', textTransform: 'none', letterSpacing: 0 }}>{symbol}</span>
