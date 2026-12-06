@@ -4,6 +4,10 @@ This walks you through running the app from a fresh clone, step by step, on macO
 Linux, or Windows. If you just want the short version, see the Quick Start in
 [README.md](README.md).
 
+> **On Windows?** Follow [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md) instead: the same steps
+> written for Command Prompt and Docker Desktop, from installing the tools to recording
+> your first portfolio.
+
 ---
 
 ## 1. What you're running (architecture)
@@ -59,27 +63,27 @@ cd portfolio-tracker
 
 ---
 
-## 4. Environment variables (optional for local dev)
+## 4. Environment variables (required)
 
-**You can skip this for a default local run** — the code defaults match the Compose
-defaults, so it works out of the box.
-
-Only create a `.env` if you want to change credentials/ports:
+The app needs a `.env` file at the **project root** holding the database passwords. There
+are no default passwords: without it, `docker compose` refuses to start MySQL and the
+backend stops with "Missing required env var(s)".
 
 ```bash
 cp .env.example .env      # macOS/Linux
-# Windows (PowerShell):  Copy-Item .env.example .env
+# Windows (Command Prompt):  copy .env.example .env
 ```
 
-Then edit values as needed. Note on placement if you customize:
-- `docker-compose.yml` reads `.env` from the **project root** (for DB user/password/ports
-  and `ML_SIDECAR_PORT`).
-- The backend reads its env from the **`backend/` directory** when you run its npm scripts
-  (`dotenv` loads from the current working directory). If you change DB credentials, put a
-  matching `.env` in `backend/` too (or export the vars in your shell).
+Then set `DB_PASSWORD` and `DB_ROOT_PASSWORD` to two different strong passwords
+(e.g. `openssl rand -hex 24`). Use letters and numbers only. Leave the rest as it is
+unless a port is taken.
 
-Default credentials (used if you skip `.env`): DB `portfolio` / user `portfolio` /
-password `portfoliopass` on `127.0.0.1:3306`; sidecar on `http://localhost:8008`.
+The one root `.env` serves everything: `docker-compose.yml` reads it for the database and
+ports, and the backend loads it through `backend/src/env.js` from whichever directory you
+run its scripts in. There is no separate `backend/.env`.
+
+Set the passwords **before** the first `docker compose up`: MySQL stores them when it
+creates the database, and changing `.env` afterwards doesn't change them.
 
 ---
 
@@ -237,7 +241,8 @@ each refresh re-fetches a 7-day window and upserts.
 |---|---|
 | `docker: Cannot connect to the Docker daemon` / `docker compose` hangs | Colima isn't running. Start it with `colima start`, then re-run the command. Check status with `colima status`. |
 | `curl /health` on sidecar returns HTML / wrong app | Another service holds the port (e.g. RedisInsight on 8001). Set `ML_SIDECAR_PORT` to a free port in `.env`, `docker compose up -d ml-sidecar`, and set `ML_SIDECAR_URL` to match. |
-| Backend can't connect to MySQL | Is the container up & healthy? `docker compose ps`. Check DB creds match between `.env` (root) and `backend/.env`. |
+| Backend can't connect to MySQL | Is the container up & healthy? `docker compose ps`. `Access denied` means the passwords in `.env` changed after the database was created: put the originals back. |
+| `DB_ROOT_PASSWORD is required` / `Missing required env var(s)` | No `.env` at the project root. See step 4. |
 | Predictions page empty | Run `npm run backtest` (step 7.4) to populate the leaderboard. |
 | Leaderboard missing the gbm models | The sidecar wasn't running during `backtest`. Start it, then re-run `npm run backtest`. |
 | `node --watch` errors | Node is too old — upgrade to Node 20+. |
@@ -250,6 +255,7 @@ each refresh re-fetches a 7-day window and upserts.
 
 ```bash
 git clone https://github.com/gopuma/portfolio-tracker.git && cd portfolio-tracker
+cp .env.example .env   # then set DB_PASSWORD and DB_ROOT_PASSWORD
 docker compose up -d mysql ml-sidecar
 ( cd backend && npm install && npm run migrate && npm run seed && npm run backfill && npm run backtest )
 ( cd frontend && npm install )
