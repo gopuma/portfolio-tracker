@@ -35,10 +35,18 @@ portfolio-tracker/
 ## Quick Start
 
 > 📖 **New here? Read [SETUP.md](SETUP.md)** for a detailed, step-by-step guide
-> (prerequisites, the ML sidecar, first-time data load, Windows notes, and troubleshooting).
-> The steps below are the short version.
+> (prerequisites, the ML sidecar, first-time data load, and troubleshooting).
+> **On Windows, follow [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md)**: from installing the tools
+> to recording your first portfolio. The steps below are the short version.
 
-### 1. Start MySQL + ML sidecar
+### 1. Configure environment
+
+```bash
+cp .env.example .env
+# set DB_PASSWORD and DB_ROOT_PASSWORD (required; there are no defaults)
+```
+
+### 2. Start MySQL + ML sidecar
 
 Uses [Colima](https://github.com/abiosoft/colima) as a lightweight, Docker-compatible
 runtime (no Docker Desktop needed — `brew install colima docker docker-compose`):
@@ -48,14 +56,7 @@ colima start            # start the container runtime (once per session)
 docker compose up -d
 ```
 
-This boots MySQL 8 on `localhost:3306` with database `portfolio` (root password from `.env`).
-
-### 2. Configure environment
-
-```bash
-cp .env.example .env
-# edit if you want to change DB credentials or port
-```
+This boots MySQL 8 on `localhost:3306` with database `portfolio` (passwords from `.env`).
 
 ### 3. Install dependencies
 
