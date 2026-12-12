@@ -209,6 +209,8 @@ function StrategyLabPage() {
           ? <>레버리지 ETF에 매달 적립하면서 일부를 현금(미국 단기국채)으로 두고 정해진 비율로 리밸런싱했다면 어땠을지, 1985년 이후 <strong>모든 시작 월</strong>에 대해 다시 돌려 봅니다. 출시 전 기간은 지수의 일별 등락으로 펀드를 재구성했습니다(아래 "시뮬레이션 방법" 참고).</>
           : <>What saving every month into a leveraged index fund would have done, keeping part of the money in cash (US T-bills) and rebalancing back to a fixed split — replayed for <strong>every start month</strong> since the 1980s. Before each fund existed it is rebuilt from its index's daily moves (see "How the simulation works" below).</>}
       </p>
+      {/* How fresh the history is, and how it gets updated. */}
+      <div className="lab-fresh">{t('History through {date}. Updated every morning at 06:30 KST, or with Run under Backfill prices on the Overview.', { date: hist.through || '–' })}</div>
 
       <MarketPanel key={`${s.index}|${win[0]}|${win[1]}`} market={market} segs={segs} ix={ix} s={s} win={win} range={range}
         onRange={(start, end) => set({ start, end: end >= range.last ? 'today' : end })} />
@@ -273,11 +275,18 @@ function Controls({ s, set, ix, range, usdkrw }) {
           <div className="lab-range">
             <strong className="lab-len">{fmtLength(range.months)}</strong>
             {HORIZONS.map(y => {
-              const e = ymAdd(range.start, y * 12 - 1);
+              // N years from the start; when the history runs out first, the last N years
+              // up to the latest month instead, so the button works from any start.
+              const n = y * 12;
+              const fits = ymAdd(range.start, n - 1) <= range.last;
+              const st = fits ? range.start : ymAdd(range.last, -(n - 1));
+              const e = fits ? ymAdd(range.start, n - 1) : range.last;
+              const possible = st >= range.first;
               return (
-                <button key={y} className={`btn ${range.months === y * 12 ? '' : 'ghost'}`} disabled={e > range.last}
-                  title={e > range.last ? t('Not enough history after the start date') : undefined}
-                  onClick={() => set({ end: e >= range.last ? 'today' : e })}>{t('{n}y', { n: y })}</button>
+                <button key={y} className={`btn ${range.months === n ? '' : 'ghost'}`} disabled={!possible}
+                  title={!possible ? t('The history is shorter than {n} years', { n: y })
+                    : fits ? undefined : t('Fewer than {n} years after {start}: shows the last {n} years, {from} to {to}', { n: y, start: range.start, from: st, to: e })}
+                  onClick={() => set({ start: st, end: e >= range.last ? 'today' : e })}>{t('{n}y', { n: y })}</button>
               );
             })}
           </div>
@@ -888,7 +897,7 @@ function AboutPanel({ hist, market, ix }) {
         </tbody>
       </table>
       {ix === INDEXES.sox && <p className="lab-note">{t('The real 2× semiconductor fund (ProShares Ultra Semiconductors, ticker USD) follows a different index, the Dow Jones U.S. Semiconductors Index, which gives the biggest chipmakers more weight than the PHLX index simulated here, so it differs more from the simulation than the others.')}</p>}
-      <p className="lab-note">{t('History through {date}. Refresh it with: npm run history:load', { date: hist.through || '–' })}</p>
+      <p className="lab-note">{t('History through {date}. Updated every morning at 06:30 KST, or with Run under Backfill prices on the Overview.', { date: hist.through || '–' })}</p>
     </div>
   );
 }

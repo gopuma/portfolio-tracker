@@ -320,3 +320,6 @@ tr:hover td { background: var(--panel-2); }
 @media (max-width: 700px) {
   .lab-table { display: block; overflow-x: auto; }
 }
+
+/* Strategy Lab: how fresh the history is, beside the button that fills it in. */
+.lab-fresh { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: -4px 4px 16px; font-size: 12px; color: var(--text-dim); }

@@ -5,6 +5,7 @@ import { fetchAndStoreSentiment } from '../services/sentimentService.js';
 import { predictAndStore } from '../services/prediction.js';
 import { runAudit } from '../services/auditService.js';
 import { runDailyPredictions, runEvaluation } from '../services/competition/harness.js';
+import { refreshLabHistory, summarizeLabHistory } from '../services/scenarioHistory.js';
 import { todayLocal } from '../validation.js';
 
 // 06:30 KST, Tue–Sat: after the US close in both DST regimes (16:00 ET is 05:00 KST on
@@ -114,7 +115,7 @@ let running = false;
 
 /**
  * The nightly refresh: prices, sentiment, and predictions for every instrument, then the
- * prediction competition, then a live audit. Each step logs and continues on failure.
+ * Strategy Lab's long history, then the prediction competition, then a live audit. Each step logs and continues on failure.
  * `reason` is 'scheduled' or 'catch-up'. A second call while one is running is skipped.
  */
 export async function runDailyRefresh(reason = 'scheduled') {
@@ -142,6 +143,16 @@ export async function runDailyRefresh(reason = 'scheduled') {
       }
     }
     console.log('[cron] Daily refresh done.');
+
+    // The Strategy Lab reads scenario_history, not prices: top up its indices, real funds,
+    // T-bill rate and exchange rates, each from its latest stored day.
+    try {
+      const h = summarizeLabHistory(await refreshLabHistory(today));
+      console.log(`[cron][history] ${h.ok}/${h.total} series topped up, all through ${h.through || '–'}${h.rebased.length ? `; re-based ${h.rebased.join(', ')}` : ''}`);
+      for (const f of h.failed) console.warn(`[cron][history] ${f.series} failed: ${f.error}`);
+    } catch (e) {
+      console.error('[cron][history] failed:', e.message);
+    }
 
     // Prediction competition: make today's forecasts (all models x watchlist x {5,30}),
     // score any predictions that have now matured, and refresh the leaderboard. Runs

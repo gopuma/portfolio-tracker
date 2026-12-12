@@ -6,6 +6,7 @@ import { predictAndStore } from '../services/prediction.js';
 import { runExclusive } from '../security.js';
 import { nextDailyRun } from '../jobs/dailyPriceJob.js';
 import { todayLocal } from '../validation.js';
+import { refreshLabHistory, summarizeLabHistory } from '../services/scenarioHistory.js';
 
 export const refreshRouter = express.Router();
 
@@ -87,9 +88,10 @@ refreshRouter.post('/:symbol', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-// Refresh everything (sync, may take a while for many tickers).
-// Accepts ?days=N to override the default 7-day lookback — useful for
-// backfilling longer history (e.g. ?days=1200 for ~3-year return support).
+// Refresh everything (sync, may take a while for many tickers): every instrument's prices,
+// then the Strategy Lab's long history, filled in from each series' latest stored day and
+// reaching back at least the same N days. Accepts ?days=N to override the default 7-day
+// lookback — useful for backfilling longer history (e.g. ?days=1200 for ~3-year returns).
 refreshRouter.post('/', async (req, res, next) => {
   try {
     const days = parseDays(req.query.days);
@@ -102,8 +104,15 @@ refreshRouter.post('/', async (req, res, next) => {
       for (const inst of all) {
         results.push(await refreshOne(inst, days));
       }
+      let history;
+      try {
+        const h = summarizeLabHistory(await refreshLabHistory(todayLocal(), { minDays: days }));
+        history = { ok: h.ok, total: h.total, through: h.through, failed: h.failed.map(f => f.series) };
+      } catch (e) {
+        history = { error: e.message };
+      }
       await recordManual({ last_finished_at: new Date() });
-      res.json({ count: results.length, days, results });
+      res.json({ count: results.length, days, results, history });
     });
   } catch (e) { next(e); }
 });
