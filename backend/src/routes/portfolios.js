@@ -108,15 +108,18 @@ function convert(amount, currency, base, rates) {
 }
 
 // Holdings with latest + historical closes for one portfolio.
+// FORCE INDEX: without it MySQL answers each "last close on or before a date" by walking
+// the date index across every instrument (~75k rows each, seconds per portfolio) instead
+// of seeking (instrument_id, trade_date).
 export async function loadHoldings(portfolioId) {
   return query(
     `SELECT h.id, h.symbol, h.account, h.shares, h.cost_price, h.currency,
             i.id AS instrument_id, i.display_name,
             lp.close_px AS latest_close, lp.trade_date AS latest_date,
-            (SELECT close_px FROM prices p WHERE p.instrument_id = i.id AND p.trade_date < MAKEDATE(YEAR(CURDATE()), 1) ORDER BY p.trade_date DESC LIMIT 1) AS close_ytd,
-            (SELECT close_px FROM prices p WHERE p.instrument_id = i.id AND p.trade_date <= DATE_SUB(CURDATE(), INTERVAL 1 YEAR) ORDER BY p.trade_date DESC LIMIT 1) AS close_1y,
-            (SELECT close_px FROM prices p WHERE p.instrument_id = i.id AND p.trade_date <= DATE_SUB(CURDATE(), INTERVAL 3 YEAR) ORDER BY p.trade_date DESC LIMIT 1) AS close_3y,
-            (SELECT close_px FROM prices p WHERE p.instrument_id = i.id AND p.trade_date <= DATE_SUB(CURDATE(), INTERVAL 5 YEAR) ORDER BY p.trade_date DESC LIMIT 1) AS close_5y
+            (SELECT close_px FROM prices p FORCE INDEX (uniq_instrument_date) WHERE p.instrument_id = i.id AND p.trade_date < MAKEDATE(YEAR(CURDATE()), 1) ORDER BY p.trade_date DESC LIMIT 1) AS close_ytd,
+            (SELECT close_px FROM prices p FORCE INDEX (uniq_instrument_date) WHERE p.instrument_id = i.id AND p.trade_date <= DATE_SUB(CURDATE(), INTERVAL 1 YEAR) ORDER BY p.trade_date DESC LIMIT 1) AS close_1y,
+            (SELECT close_px FROM prices p FORCE INDEX (uniq_instrument_date) WHERE p.instrument_id = i.id AND p.trade_date <= DATE_SUB(CURDATE(), INTERVAL 3 YEAR) ORDER BY p.trade_date DESC LIMIT 1) AS close_3y,
+            (SELECT close_px FROM prices p FORCE INDEX (uniq_instrument_date) WHERE p.instrument_id = i.id AND p.trade_date <= DATE_SUB(CURDATE(), INTERVAL 5 YEAR) ORDER BY p.trade_date DESC LIMIT 1) AS close_5y
        FROM portfolio_holdings h
        LEFT JOIN instruments i ON i.symbol = h.symbol COLLATE utf8mb4_unicode_ci
        LEFT JOIN v_latest_prices lp ON lp.instrument_id = i.id
@@ -561,12 +564,11 @@ portfoliosRouter.get('/', async (_req, res, next) => {
   try {
     const portfolios = await query(`SELECT id, name, base_currency, created_at FROM portfolios ORDER BY created_at DESC`);
     const fx = await getFxRates();
-    const out = [];
-    for (const p of portfolios) {
+    const out = await Promise.all(portfolios.map(async p => {
       const rows = await loadHoldings(p.id);
       const { totals } = computePortfolio(rows, p.base_currency, fx);
-      out.push({ ...p, holdings_count: rows.length, ...totals });
-    }
+      return { ...p, holdings_count: rows.length, ...totals };
+    }));
     res.json({ count: out.length, portfolios: out });
   } catch (e) { next(e); }
 });
