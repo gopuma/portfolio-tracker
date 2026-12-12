@@ -165,6 +165,10 @@ export function transactionsToEvents(txns, nameBySymbol = {}, instrumentIdBySymb
       instrument_id: cash ? null : (instrumentIdBySymbol[t.symbol] ?? null),
       currency: t.currency,
       shares: next,
+      // The trade itself, for the chart's cost basis and money in/out: signed share change
+      // and the price it traded at (cash moves at face, like deriveState).
+      delta: sign * Number(t.shares),
+      price: cash ? (Number(t.price) || 1) : Number(t.price),
       name: cash ? null : (nameBySymbol[t.symbol] || null),
       action: Math.abs(next) < EPS ? 'delete' : 'set',
       effective_date: t.trade_date,

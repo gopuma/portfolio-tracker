@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LabelList, ReferenceArea } from 'recharts';
+import { ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LabelList, ReferenceArea, ReferenceLine } from 'recharts';
 import { api } from '../api.js';
 import { t, locale, isKo } from '../i18n.jsx';
 
@@ -159,9 +159,53 @@ function CurrencyToggle({ value, onChange }) {
   );
 }
 
+// What the chart measures. The same holdings, flipped between what they're worth, what you
+// paid for them, and how many shares you own.
+const METRICS = [
+  { id: 'value', label: 'Value', title: 'What your holdings are worth' },
+  { id: 'invested', label: 'Invested', title: 'What you paid for the holdings you had then (cost basis), each trade at its own day’s exchange rate' },
+  { id: 'shares', label: 'Shares', title: 'How many shares of each holding you owned' },
+];
+function MetricToggle({ value, onChange }) {
+  return (
+    <div
+      role="radiogroup" aria-label={t('Chart shows')}
+      style={{
+        display: 'inline-flex', padding: 2, borderRadius: 14, flexShrink: 0,
+        background: 'var(--panel-2)', border: '1px solid var(--border)',
+      }}
+    >
+      {METRICS.map(m => {
+        const on = value === m.id;
+        return (
+          <button
+            key={m.id} type="button" role="radio" aria-checked={on} title={t(m.title)}
+            onClick={() => onChange(m.id)}
+            style={{
+              border: 0, borderRadius: 12, padding: '3px 10px', fontSize: 12, cursor: 'pointer',
+              fontWeight: on ? 700 : 500, color: on ? '#fff' : 'var(--text-dim)',
+              background: on ? 'var(--accent, #4a9eff)' : 'transparent',
+            }}
+          >
+            {t(m.label)}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// A share count: whole shares as integers, a fraction of a coin with its decimals.
+function fmtShares(n) {
+  if (n == null || isNaN(n)) return '–';
+  return Number(n).toLocaleString(undefined, { maximumFractionDigits: Math.abs(n) < 10 ? 4 : 0 });
+}
+// The invested line sits over the stack in the text colour: a reference, not a holding.
+const INVESTED_COLOR = 'var(--text)';
+
 // One breakdown line in the tooltip: swatch, name, value. `compact` is the two-column
 // variant — the name ellipsises rather than pushing the value out of its column.
-function Row({ s, ccy, hoverKey, compact }) {
+function Row({ s, ccy, hoverKey, compact, fmt }) {
   const on = hoverKey === s.key;
   const ccyOf = cashCcyOf(s.symbol);
   return (
@@ -188,14 +232,14 @@ function Row({ s, ccy, hoverKey, compact }) {
       {!compact && s.native != null && ccyOf !== ccy && (
         <span style={{ color: DIM, fontSize: 11, flexShrink: 0 }}>{fmtMoney(s.native, ccyOf)} →</span>
       )}
-      <span style={{ color: 'var(--text)', fontWeight: on ? 700 : 400, flexShrink: 0 }}>{fmtMoney(s.value, ccy)}</span>
+      <span style={{ color: 'var(--text)', fontWeight: on ? 700 : 400, flexShrink: 0 }}>{fmt ? fmt(s.value) : fmtMoney(s.value, ccy)}</span>
     </div>
   );
 }
 
 // Tooltip: per-stock breakdown for the hovered period, plus total and period-over-period
 // change. `hoverKey` bolds the actively-hovered stock's row. `daily` switches the label.
-function ChartTooltip({ active, payload, ccy, symbols, hoverKey, daily }) {
+function ChartTooltip({ active, payload, ccy, symbols, hoverKey, daily, metric = 'value' }) {
   if (!active || !payload?.length) return null;
   const row = payload[0].payload;
   const label = daily ? fmtDay(row.date) : fmtMonth(row.month);
@@ -203,13 +247,20 @@ function ChartTooltip({ active, payload, ccy, symbols, hoverKey, daily }) {
   const deltaSuffix = daily ? t('DoD') : t('MoM');
   const meta = new Map(symbols.map(s => [s.key, s.symbol]));
   const order = new Map(symbols.map((s, i) => [s.key, i])); // server stack order
+  const shares = metric === 'shares';
+  const fmtRow = shares ? fmtShares : null;
+  // Value and invested of the holdings on screen, side by side (see chartData).
+  const value = row.valueShown;
+  const invested = row.investedLine;
+  const gain = value != null && invested != null ? value - invested : null;
   const segs = payload
-    // The FX overlay rides on the same tooltip payload but isn't a holding — drop it here
-    // and show it on its own row instead.
-    .filter(p => p.dataKey !== 'fx' && p.value != null && p.value > 0)
+    // The FX and invested lines ride on the same tooltip payload but aren't holdings — drop
+    // them here and show them on their own rows instead.
+    .filter(p => p.dataKey !== 'fx' && p.dataKey !== 'investedLine' && p.value != null && p.value > 0)
     .map(p => ({
-      key: p.dataKey, symbol: meta.get(p.dataKey) || p.dataKey, value: p.value, color: p.color,
-      native: row.native?.[p.dataKey] ?? null, // cash only
+      key: p.dataKey, symbol: meta.get(p.dataKey) || p.dataKey, value: p.value, color: p.stroke || p.color,
+      // Cash only, and only for value: the balance in its own currency → its converted worth.
+      native: metric === 'value' ? (row.native?.[p.dataKey] ?? null) : null,
     }))
     // Cash stays one block here too, in the same order it's stacked; securities by size.
     .sort((a, b) => {
@@ -242,16 +293,39 @@ function ChartTooltip({ active, payload, ccy, symbols, hoverKey, daily }) {
           </span>
         )}
       </div>
-      <div style={{ color: 'var(--text)', fontWeight: 600, marginBottom: 2 }}>{t('Total')} {fmtMoney(row.total, ccy)}</div>
-      {row.mom != null && (
+      {!shares && row.total != null && (
+        <div style={{ color: 'var(--text)', fontWeight: 600, marginBottom: 2 }}>
+          {metric === 'invested' ? t('Invested') : t('Total')} {fmtMoney(row.total, ccy)}
+        </div>
+      )}
+      {!shares && row.mom != null && (
         <div style={{ color: momColor, marginBottom: 6 }}>
           {row.mom > 0 ? '▲' : row.mom < 0 ? '▼' : ''} {fmtMoney(Math.abs(row.mom), ccy)}
           {row.momPct != null ? ` (${fmtPct(Math.abs(row.momPct))})` : ''} {deltaSuffix}
         </div>
       )}
+      {/* Invested next to the value: the gap is the gain on the money put in. */}
+      {!shares && gain != null && (
+        <div style={{ marginBottom: 6, paddingBottom: 6, borderBottom: '1px solid var(--border)', lineHeight: 1.5 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {metric === 'value' && <span style={{ width: 9, height: 0, borderTop: `2px solid ${INVESTED_COLOR}`, flexShrink: 0 }} />}
+            <span style={{ color: DIM, flex: 1 }}>{metric === 'invested' ? t('Value') : t('Invested')}</span>
+            <span style={{ color: 'var(--text)' }}>{fmtMoney(metric === 'invested' ? value : invested, ccy)}</span>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {metric === 'value' && <span style={{ width: 9, flexShrink: 0 }} />}
+            <span style={{ color: DIM, flex: 1 }}>{t('Gain')}</span>
+            <span style={{ color: gain > 0 ? GREEN : gain < 0 ? RED : DIM }}>
+              {gain > 0 ? '+' : gain < 0 ? '−' : ''}{fmtMoney(Math.abs(gain), ccy)}
+              {invested > 0 ? ` (${gain >= 0 ? '+' : '−'}${fmtPct(Math.abs(gain / invested))})` : ''}
+            </span>
+          </div>
+        </div>
+      )}
+      {shares && <div style={{ color: DIM, marginBottom: 4 }}>{t('Shares held')}</div>}
       {/* The rate this period was valued at — part of the move whenever the display
           currency differs from a holding's own currency. */}
-      {row.fx != null && (
+      {row.fx != null && !shares && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, paddingBottom: 6, borderBottom: '1px solid var(--border)' }}>
           <span style={{ width: 9, height: 9, borderRadius: 2, background: FX_COLOR, flexShrink: 0 }} />
           <span style={{ color: 'var(--text-dim)', flex: 1 }}>USD/KRW</span>
@@ -275,7 +349,40 @@ function ChartTooltip({ active, payload, ccy, symbols, hoverKey, daily }) {
       {/* Securities: every one of them. Past a handful they go two-up, which halves the
           height — the only way to show them all, since this popup can't be scrolled. */}
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${secCols}, minmax(0, 1fr))`, columnGap: 14 }}>
-        {secRows.map(s => <Row key={s.symbol} s={s} ccy={ccy} hoverKey={hoverKey} compact={secCols > 1} />)}
+        {secRows.map(s => <Row key={s.symbol} s={s} ccy={ccy} hoverKey={hoverKey} compact={secCols > 1} fmt={fmtRow} />)}
+      </div>
+    </div>
+  );
+}
+
+// Tooltip for the bought/sold bars: the period's money in and out, then each holding's.
+function FlowTooltip({ active, payload, ccy, symbols, daily }) {
+  if (!active || !payload?.length) return null;
+  const row = payload[0].payload;
+  const label = daily ? fmtDay(row.date) : fmtMonth(row.month);
+  const items = symbols
+    .map((s, i) => ({ s, i, buy: row[`b_${s.key}`] || 0, sell: -(row[`x_${s.key}`] || 0) }))
+    .filter(x => x.buy > 0 || x.sell > 0)
+    .sort((a, b) => (b.buy + b.sell) - (a.buy + a.sell));
+  if (items.length === 0) return null;
+  const net = row.bought - row.sold;
+  return (
+    <div style={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 6, padding: '8px 10px', fontSize: 12, minWidth: 200 }}>
+      <div style={{ color: DIM, marginBottom: 4 }}>{label}</div>
+      {row.bought > 0 && <div style={{ color: GREEN }}>{t('Purchases')} {fmtMoney(row.bought, ccy)}</div>}
+      {row.sold > 0 && <div style={{ color: RED }}>{t('Sales')} {fmtMoney(row.sold, ccy)}</div>}
+      {row.bought > 0 && row.sold > 0 && (
+        <div style={{ color: 'var(--text)' }}>{t('Net')} {net >= 0 ? '+' : '−'}{fmtMoney(Math.abs(net), ccy)}</div>
+      )}
+      <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+        {items.map(({ s, i, buy, sell }) => (
+          <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, lineHeight: 1.45 }}>
+            <span style={{ width: 9, height: 9, borderRadius: 2, background: seriesColor(s.symbol, i), flexShrink: 0 }} />
+            <span style={{ color: DIM, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.symbol}</span>
+            {buy > 0 && <span style={{ color: GREEN }}>+{fmtMoney(buy, ccy)}</span>}
+            {sell > 0 && <span style={{ color: RED }}>−{fmtMoney(sell, ccy)}</span>}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -416,6 +523,9 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
   const [displayCcy, setDisplayCcy] = useState('USD');
   // Show the KRW/USD rate each period was valued at: on the bars and as an overlay line.
   const [showFx, setShowFx] = useState(true);
+  // What the chart measures: 'value' (worth), 'invested' (cost basis) or 'shares' (count).
+  const [metric, setMetric] = useState('value');
+  const shares = metric === 'shares';
   // Which series are shown. null = all (the default); otherwise a Set of series keys.
   // Kept as keys rather than symbols so it survives a currency switch.
   const [picked, setPicked] = useState(null);
@@ -446,17 +556,28 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
   const symbols = resp?.symbols || [];
   // Attach period-over-period change (absolute and %) to each point for label/tooltip —
   // for the total, and for the FX rate that valued it.
+  //
+  // Each series key carries the chosen measure: its value (as sent), its cost basis, or its
+  // share count. `value` keeps the worth per key alongside, for the tooltip's gain.
   const data = useMemo(() => {
-    const pts = resp?.points || [];
+    const raw = resp?.points || [];
+    const pts = raw.map(p => {
+      if (metric === 'value') return { ...p, value: p };
+      const src = metric === 'invested' ? p.cost : p.shares;
+      const q = { ...p, value: p, total: metric === 'invested' ? (p.invested ?? null) : null };
+      for (const s of symbols) delete q[s.key];
+      if (src) for (const [k, v] of Object.entries(src)) q[k] = v;
+      return q;
+    });
     return pts.map((p, i) => {
       const prev = i > 0 ? pts[i - 1].total : null;
-      const mom = prev != null ? p.total - prev : null;
-      const momPct = prev != null && prev !== 0 ? (p.total - prev) / prev : null;
+      const mom = prev != null && p.total != null ? p.total - prev : null;
+      const momPct = mom != null && prev !== 0 ? mom / prev : null;
       const prevFx = i > 0 ? pts[i - 1].fx : null;
       const fxPct = prevFx != null && prevFx !== 0 && p.fx != null ? (p.fx - prevFx) / prevFx : null;
       return { ...p, mom, momPct, fxPct };
     });
-  }, [resp]);
+  }, [resp, metric, symbols]);
   // Any FX at all to show? (A USD-only portfolio still gets rates; a gap in FX history won't.)
   const hasFx = useMemo(() => data.some(p => p.fx != null), [data]);
   // The series actually drawn. A null pick means everything.
@@ -490,6 +611,52 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
     return data.filter(p => pointTs(p) > cutoff);
   }, [data, rangeMonths]);
 
+  // Value and invested of the holdings on screen (all of them, or just those picked): the
+  // invested line, and the tooltip's gain, always compare the same holdings.
+  const chartData = useMemo(() => visible.map(p => {
+    const v = p.value;
+    let valueShown = v.total, investedLine = v.invested ?? null;
+    if (isFiltered) {
+      valueShown = shown.reduce((a, s) => a + (v[s.key] || 0), 0);
+      investedLine = v.cost ? shown.reduce((a, s) => a + (v.cost[s.key] || 0), 0) : null;
+    }
+    return { ...p, valueShown, investedLine };
+  }), [visible, shown, isFiltered]);
+  const hasInvested = chartData.some(p => p.investedLine != null);
+  // The FX rate means nothing for a share count.
+  const fxOn = showFx && hasFx && !shares;
+
+  // Shares can't be stacked across holdings (10 of one fund and 3,000 of another add up to
+  // nothing), so they're drawn as one line each. When the counts span more than 100×, a log
+  // scale keeps the small ones off the floor.
+  const shownSec = useMemo(() => shown.filter(s => !isCashSym(s.symbol)), [shown]);
+  const sharesLog = useMemo(() => {
+    if (!shares) return false;
+    let lo = Infinity, hi = 0;
+    for (const p of chartData) for (const s of shownSec) {
+      const n = p[s.key];
+      if (n > 0) { lo = Math.min(lo, n); hi = Math.max(hi, n); }
+    }
+    return hi > 0 && hi / lo > 100;
+  }, [shares, chartData, shownSec]);
+
+  // Money into and out of each holding per period: buys up, sells (proceeds) down. Only the
+  // holdings on screen, and only those that traded in the visible window, get bars.
+  const flowData = useMemo(() => chartData.map(p => {
+    const v = p.value;
+    const row = { month: p.month, date: p.date, bought: 0, sold: 0 };
+    for (const s of shownSec) {
+      const b = v.buy?.[s.key], x = v.sell?.[s.key];
+      if (b) { row[`b_${s.key}`] = b; row.bought += b; }
+      if (x) { row[`x_${s.key}`] = -x; row.sold += x; }
+    }
+    return row;
+  }), [chartData, shownSec]);
+  const flowSyms = useMemo(
+    () => shownSec.filter(s => flowData.some(r => r[`b_${s.key}`] || r[`x_${s.key}`])),
+    [shownSec, flowData]
+  );
+
   // Category range to shade as hypothetical. The band scale places a category at its
   // band's left edge, so the shading ends at the first REAL period — that's exactly the
   // right edge of the last backfilled bar.
@@ -505,13 +672,18 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
     <div className="panel">
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
         <h2 style={{ margin: '0 0 4px' }}>
-          {daily ? t('Daily Close Trend') : t('Monthly Average Asset Value')}
+          {metric === 'invested'
+            ? (daily ? t('Invested by Day') : t('Monthly Average Invested'))
+            : shares
+              ? (daily ? t('Shares Held by Day') : t('Shares Held at Month End'))
+              : (daily ? t('Daily Close Trend') : t('Monthly Average Asset Value'))}
         </h2>
         {/* marginLeft:auto + flex-end keeps the controls on the right edge even when the
             row wraps under the heading, or when the controls wrap among themselves. */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginLeft: 'auto', justifyContent: 'flex-end' }}>
           {/* Display-currency slide toggle. Re-denominates every bar (backend converts with
               each day's FX rate); KRW cash — when shown — is added at face value, not reconverted. */}
+          <MetricToggle value={metric} onChange={setMetric} />
           <CurrencyToggle value={displayCcy} onChange={setDisplayCcy} />
           {PRESETS.map(p => (
             <button
@@ -607,6 +779,7 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
           <button
             className={`btn ${showFx ? '' : 'ghost'}`}
             style={{ marginLeft: 4 }}
+            disabled={shares}
             onClick={() => setShowFx(v => !v)}
             title={showFx ? t('Hide the USD/KRW rate') : t('Show the USD/KRW rate each period was valued at')}
           >
@@ -614,7 +787,18 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
           </button>
         </div>
       </div>
-      {daily ? (
+      {metric === 'invested' ? (
+        <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
+          {t('Each bar is what you paid for the holdings you had then (cost basis, in {ccy}), stacked by holding. A buy adds what it cost at that day’s exchange rate, a sale takes out its share of the average cost, and cash counts at the amount deposited. Money you withdraw lowers it.', { ccy })}
+          {!daily && ` ${t('Like the value bars, securities are averaged over the month and cash is the month-end balance.')}`}
+          {' '}{t('Hover a bar to compare it with what the holdings were worth.')}
+        </p>
+      ) : shares ? (
+        <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
+          {t('One line per holding: how many shares you owned at the end of each period. Each line steps up on a buy and down on a sale. Use All holdings to pick a few.')}
+          {sharesLog && ` ${t('The counts differ by more than 100×, so the scale is logarithmic: each gridline is a multiple, not a fixed step.')}`}
+        </p>
+      ) : daily ? (
         <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
           {isKo() ? (
             <>
@@ -662,7 +846,12 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
           )}
         </p>
       )}
-      {isFiltered && (
+      {metric === 'value' && hasInvested && (
+        <p style={{ margin: '-6px 0 12px', fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
+          {t('The solid line is what you had invested in the same holdings: the gap between it and the top of a bar is your gain or loss.')}
+        </p>
+      )}
+      {isFiltered && !shares && (
         <p style={{ margin: '-6px 0 12px', fontSize: 12, color: 'var(--amber, #f5a623)', lineHeight: 1.6 }}>
           {t('Showing {n} of {total} holdings — the bars are a partial total, so the on-bar figure is hidden.', { n: shown.length, total: symbols.length })}
           {showVolume && ` ${t('The number inside each band is the shares held that month.')}`}
@@ -695,11 +884,15 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
         <div className="error">{t('Failed to load: {err}', { err })}</div>
       ) : data.length === 0 ? (
         <div className="loading">{daily ? t('Not enough price history yet to chart daily value.') : t('Not enough price history yet to chart monthly value.')}</div>
+      ) : metric === 'invested' && !hasInvested ? (
+        // Every period on screen is backfilled (before the first recorded trade), so what was
+        // paid isn't known: say so instead of drawing empty bars on a meaningless scale.
+        <div className="loading">{t('No cost basis for these periods: they come before your first recorded trade, so what you paid is not known. Pick a range that includes your trades, or switch to Value.')}</div>
       ) : (
         <>
           <div style={{ width: '100%', height: 340 }}>
             <ResponsiveContainer>
-              <ComposedChart data={visible} margin={{ top: 28, right: 12, left: 0, bottom: 0 }}>
+              <ComposedChart data={chartData} margin={{ top: 28, right: 12, left: 0, bottom: 0 }}>
                 <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
                 {/* Everything left of your first recorded trade is reconstructed, not lived. */}
                 {backfillBand && (
@@ -709,23 +902,45 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
                     label={{ value: t('backfilled'), position: 'insideTopLeft', fill: DIM, fontSize: 10 }}
                   />
                 )}
-                <XAxis dataKey={daily ? 'date' : 'month'} tickFormatter={daily ? fmtDay : fmtMonth} stroke="var(--text-dim)" fontSize={11} minTickGap={20} />
-                <YAxis
-                  stroke="var(--text-dim)" fontSize={11} width={52} tickFormatter={fmtCompact}
-                  // Headroom so the on-bar total labels aren't clipped.
-                  domain={[0, max => (max > 0 ? max * 1.18 : 1)]}
-                />
+                <XAxis dataKey={daily ? 'date' : 'month'} tickFormatter={daily ? fmtDay : fmtMonth} stroke="var(--text-dim)" fontSize={11} minTickGap={20} scale="band" />
+                {sharesLog ? (
+                  <YAxis
+                    key="log" stroke="var(--text-dim)" fontSize={11} width={52} tickFormatter={fmtCompact}
+                    scale="log" domain={['auto', 'auto']} allowDataOverflow
+                  />
+                ) : (
+                  <YAxis
+                    key="linear" stroke="var(--text-dim)" fontSize={11} width={52} tickFormatter={fmtCompact}
+                    // Headroom so the on-bar total labels aren't clipped.
+                    domain={[0, max => (max > 0 ? max * (shares ? 1.05 : 1.18) : 1)]}
+                  />
+                )}
                 {/* Right-hand scale for the FX overlay, zoomed to the rate's own range so
                     its swings are visible next to the much larger value scale. */}
-                {showFx && hasFx && (
+                {fxOn && (
                   <YAxis
                     yAxisId="fx" orientation="right" stroke={FX_COLOR} fontSize={10} width={46}
                     tickFormatter={fmtFx}
                     domain={[min => (min > 0 ? min * 0.97 : 0), max => (max > 0 ? max * 1.03 : 1)]}
                   />
                 )}
-                <Tooltip cursor={false} content={<ChartTooltip ccy={ccy} symbols={symbols} hoverKey={hoverKey} daily={daily} />} />
-                {shown.map((s) => {
+                <Tooltip cursor={false} content={<ChartTooltip ccy={ccy} symbols={symbols} hoverKey={hoverKey} daily={daily} metric={metric} />} />
+                {/* Shares: one stepped line per holding, never stacked. */}
+                {shares && shownSec.map((s) => {
+                  const i = symbols.findIndex(x => x.key === s.key);
+                  const dim = hoverKey && hoverKey !== s.key;
+                  return (
+                    <Line
+                      key={s.key} dataKey={s.key} name={s.symbol} type="stepAfter"
+                      stroke={seriesColor(s.symbol, i)} strokeWidth={hoverKey === s.key ? 3 : 1.75}
+                      strokeOpacity={dim ? 0.2 : 1} dot={false} activeDot={{ r: 3 }}
+                      isAnimationActive={false}
+                      onMouseEnter={() => setHoverKey(s.key)}
+                      onMouseLeave={() => setHoverKey(null)}
+                    />
+                  );
+                })}
+                {!shares && shown.map((s) => {
                   const i = symbols.findIndex(x => x.key === s.key);
                   const isTop = s.key === shown[shown.length - 1].key;
                   const dim = hoverKey && hoverKey !== s.key;
@@ -746,17 +961,28 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
                       {/* Currency glyph inside each cash band — identity without colour. */}
                       {cashCcy && CASH_GLYPH[cashCcy] && <LabelList content={makeCashLabel(cashCcy)} />}
                       {/* Shares held, inside the segment, when the stack is short enough. */}
-                      {!cashCcy && showVolume && <LabelList content={makeVolumeLabel(visible, s.key)} />}
+                      {!cashCcy && showVolume && <LabelList content={makeVolumeLabel(chartData, s.key)} />}
                       {/* On-bar total value + period-over-period % change (DoD daily, MoM monthly). */}
-                      {isTop && !isFiltered && <LabelList content={makeTotalLabel(visible)} />}
+                      {isTop && !isFiltered && <LabelList content={makeTotalLabel(chartData)} />}
                       {/* The FX rate that valued this bar, at its foot (bottom segment only). */}
-                      {s.key === shown[0].key && showFx && hasFx && <LabelList content={makeFxLabel(visible)} />}
+                      {s.key === shown[0].key && fxOn && <LabelList content={makeFxLabel(chartData)} />}
                     </Bar>
                   );
                 })}
+                {/* What you had invested in the holdings on screen, over the value bars:
+                    the gap to the top of each bar is the gain. */}
+                {metric === 'value' && hasInvested && (
+                  <Line
+                    dataKey="investedLine" name={t('Invested')} type="linear"
+                    stroke={INVESTED_COLOR} strokeWidth={2}
+                    dot={chartData.length <= 40 ? { r: 2, fill: INVESTED_COLOR, strokeWidth: 0 } : false}
+                    activeDot={{ r: 3, fill: INVESTED_COLOR }}
+                    isAnimationActive={false}
+                  />
+                )}
                 {/* USD/KRW overlay on the right axis — declared last so it draws over the
                     bars. Shows how much of the trend is the currency rather than the stocks. */}
-                {showFx && hasFx && (
+                {fxOn && (
                   <Line
                     yAxisId="fx" dataKey="fx" name="USD/KRW" type="monotone"
                     stroke={FX_COLOR} strokeWidth={1.5} strokeDasharray="4 3"
@@ -769,6 +995,43 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
             </ResponsiveContainer>
           </div>
 
+          {/* Money in and out: what was bought (up) and sold (down) each period, stacked by
+              holding in the same colours, on the same time axis as the chart above. */}
+          {flowSyms.length > 0 && (
+            <>
+              <div style={{ fontSize: 12, color: 'var(--text-dim)', margin: '10px 0 2px 52px' }}>
+                {daily ? t('Bought and sold each day ({ccy})', { ccy }) : t('Bought and sold each month ({ccy})', { ccy })}
+                <span style={{ marginLeft: 8, fontSize: 11 }}>
+                  {t('Buys at cost above the line, sales at their proceeds below. Deposits and withdrawals of cash are not included.')}
+                </span>
+              </div>
+              <div style={{ width: '100%', height: 130 }}>
+                <ResponsiveContainer>
+                  <ComposedChart data={flowData} stackOffset="sign" margin={{ top: 4, right: fxOn ? 58 : 12, left: 0, bottom: 0 }}>
+                    <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey={daily ? 'date' : 'month'} hide />
+                    <YAxis stroke="var(--text-dim)" fontSize={10} width={52} tickFormatter={fmtCompact} />
+                    <ReferenceLine y={0} stroke="var(--text-dim)" />
+                    <Tooltip cursor={{ fill: 'var(--panel-2)', fillOpacity: 0.5 }} content={<FlowTooltip ccy={ccy} symbols={flowSyms} daily={daily} />} />
+                    {flowSyms.flatMap(s => {
+                      const i = symbols.findIndex(x => x.key === s.key);
+                      const dim = hoverKey && hoverKey !== s.key;
+                      const common = {
+                        stackId: 'flow', fill: seriesColor(s.symbol, i), fillOpacity: dim ? 0.2 : 1, maxBarSize: 72,
+                        isAnimationActive: false,
+                        onMouseEnter: () => setHoverKey(s.key), onMouseLeave: () => setHoverKey(null),
+                      };
+                      return [
+                        <Bar key={`b_${s.key}`} dataKey={`b_${s.key}`} name={s.symbol} {...common} />,
+                        <Bar key={`x_${s.key}`} dataKey={`x_${s.key}`} name={s.symbol} {...common} />,
+                      ];
+                    })}
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            </>
+          )}
+
           {/* Scrollable, interactive legend. Hovering an item highlights that stock's
               segments in the chart (and vice-versa) via the shared hoverKey. */}
           <div
@@ -778,7 +1041,16 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
               borderTop: '1px solid var(--border)',
             }}
           >
-            {showFx && hasFx && (
+            {metric === 'value' && hasInvested && (
+              <div
+                title={t('What you had invested in the holdings on screen')}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, cursor: 'default' }}
+              >
+                <span style={{ width: 10, height: 0, borderTop: `2px solid ${INVESTED_COLOR}`, flexShrink: 0 }} />
+                <span style={{ color: 'var(--text)' }}>{t('Invested')}</span>
+              </div>
+            )}
+            {fxOn && (
               <div
                 title={t('USD/KRW rate used to value each period (right axis)')}
                 style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, cursor: 'default' }}
@@ -787,7 +1059,7 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
                 <span style={{ color: 'var(--text)' }}>USD/KRW</span>
               </div>
             )}
-            {symbols.map((s) => {
+            {symbols.filter(s => !shares || !isCashSym(s.symbol)).map((s) => {
               const i = symbols.findIndex(x => x.key === s.key);
               const on = hoverKey === s.key;
               const off = picked != null && !picked.has(s.key); // filtered out
