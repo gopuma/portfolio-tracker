@@ -420,10 +420,9 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
   // Kept as keys rather than symbols so it survives a currency switch.
   const [picked, setPicked] = useState(null);
   const [filterOpen, setFilterOpen] = useState(false);
-  // Fold cash balances into the stack. On by default so the bars show total assets; switch
-  // it off to see the invested position alone, since a large idle balance can flatten the
-  // securities trend.
-  const [showCash, setShowCash] = useState(true);
+  // Cash balances are always folded into the stack, so the bars show total assets and match
+  // the Market Value card.
+  const showCash = true;
 
   const applyDraft = () => {
     const n = Math.round(Number(draft));
@@ -604,17 +603,6 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
               </>
             )}
           </div>
-          {/* Fold cash balances into the stack, converted at the same rate as everything else. */}
-          <button
-            className={`btn ${showCash ? '' : 'ghost'}`}
-            style={{ marginLeft: 4 }}
-            onClick={() => setShowCash(v => !v)}
-            title={showCash
-              ? t('Show invested securities only')
-              : t('Include cash balances, converted into the display currency at each period\u2019s rate')}
-          >
-            {t('+ Cash')}
-          </button>
           {/* FX rate: on-bar figure + overlay line on the right axis. */}
           <button
             className={`btn ${showFx ? '' : 'ghost'}`}

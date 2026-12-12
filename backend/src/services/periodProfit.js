@@ -224,7 +224,7 @@ export function cashBalance(txns, end, toBase) {
 }
 
 /** A dated series per symbol from rows of { symbol, d, v } (+ the day's lo / hi when given). */
-function seriesBySymbol(rows) {
+export function seriesBySymbol(rows) {
   const m = new Map();
   for (const r of rows) {
     if (!m.has(r.symbol)) m.set(r.symbol, []);

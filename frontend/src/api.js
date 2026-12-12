@@ -85,6 +85,7 @@ export const api = {
   portfolioById: (id)                    => get(`/portfolios/${id}`),
   portfolioYtdProfit: (id, year)         => get(`/portfolios/${id}/ytd-profit${year ? `?year=${encodeURIComponent(year)}` : ''}`),
   portfolioYearHistory: (id)             => get(`/portfolios/${id}/year-history`),
+  portfolioDividends: (id)               => get(`/portfolios/${id}/dividends`),
   strategyLabHistory: ()                 => get('/strategy-lab/history'),
   // backfillFrom ('YYYY-MM-DD') prepends hypothetical periods from that date to the first
   // recorded trade, holding the opening position constant. Read-only: nothing is stored.
