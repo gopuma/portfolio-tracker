@@ -41,7 +41,7 @@ pricesRouter.get('/quotes', async (req, res, next) => {
       const placeholders = missing.map(() => '?').join(',');
       const rows = await query(
         `SELECT i.symbol, i.currency, lp.close_px, lp.trade_date,
-                (SELECT close_px FROM prices p WHERE p.instrument_id = i.id AND p.trade_date < lp.trade_date ORDER BY p.trade_date DESC LIMIT 1) AS prev_close
+                (SELECT close_px FROM prices p FORCE INDEX (uniq_instrument_date) WHERE p.instrument_id = i.id AND p.trade_date < lp.trade_date ORDER BY p.trade_date DESC LIMIT 1) AS prev_close
            FROM instruments i
            JOIN v_latest_prices lp ON lp.instrument_id = i.id
           WHERE i.symbol IN (${placeholders})`,
