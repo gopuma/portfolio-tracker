@@ -18,7 +18,8 @@ function fmtWhen(iso) {
  * last ran, when it runs next, and anything still stale.
  *
  * The manual control below it triggers /api/refresh?days=N across all instruments, for
- * deeper history (e.g. 3-year return coverage) without dropping to the shell.
+ * deeper history (e.g. 3-year return coverage) without dropping to the shell, and then
+ * fills in the Strategy Lab's history from wherever it last stopped.
  *
  * Note: refresh is synchronous on the backend — Yahoo calls are throttled
  * (~1.2s each) plus retry backoff, so a 1200-day backfill across many
@@ -47,7 +48,7 @@ export default function BackfillBar({ onDone }) {
       const r = await api.refreshAll(days);
       const ok = (r.results || []).filter(x => !x.prices_error).length;
       const fail = (r.results || []).length - ok;
-      setResult({ ok, fail, days: r.days });
+      setResult({ ok, fail, days: r.days, labThrough: r.history?.through || null, labError: r.history?.error || (r.history?.failed?.length ? r.history.failed.join(', ') : null) });
       if (onDone) onDone();
       loadStatus();
     } catch (e) {
@@ -116,12 +117,15 @@ export default function BackfillBar({ onDone }) {
           }}
         />
         <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{t('days back')}</span>
-        <button className="btn" onClick={run} disabled={running || !days || days < 1}>
+        <button className="btn" onClick={run} disabled={running || !days || days < 1}
+          title={t('Fetch this many days of prices for every instrument, then fill in the Strategy Lab history')}>
           {running ? t('Backfilling…') : t('Run')}
         </button>
         {result && (
           <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>
             {t('Done · {ok} ok', { ok: result.ok })}{result.fail ? `, ${t('{n} failed', { n: result.fail })}` : ''} · {t('{n}d', { n: result.days })}
+            {result.labThrough && ` · ${t('Strategy Lab through {date}', { date: result.labThrough })}`}
+            {result.labError && <span style={{ color: 'var(--amber)' }}> · {t('Strategy Lab history not updated: {err}', { err: result.labError })}</span>}
           </span>
         )}
         {err && <span style={{ fontSize: 12, color: 'var(--red)' }}>{t('Error: {err}', { err })}</span>}
