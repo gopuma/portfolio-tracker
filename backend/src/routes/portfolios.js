@@ -345,11 +345,20 @@ function walkDailyValues(events, priceRows, fxRows, base, backfillFrom = null, f
     if (n > (startCounts.get(openingDate) || 0)) openingDate = d;
   }
 
-  const current = new Map();      // holding_id -> { symbol, instrument_id, currency, shares }
+  const current = new Map();      // holding_id -> { symbol, instrument_id, currency, shares, cost }
   const nameBySymbol = new Map();
   const ccyBySymbol = new Map();  // the currency a symbol's price is quoted in
   const days = [];
   let ei = 0;
+
+  // INVESTED. Each lot's cost basis in the display currency: a buy adds what it cost at that
+  // day's exchange rate (what the money was worth when it went in) and a sell takes basis
+  // out at the lot's average, as deriveState does. Cash counts at face, converted on the
+  // day it was deposited. An event without its trade (no delta/price) leaves the lot's cost
+  // unknown, and any day holding such a lot has no invested figure rather than a wrong one.
+  // `flows` is every buy and sell, money in and out, for the bought/sold bars.
+  const ratesOn = d => ({ krwPerUsd: fxAsOf(d), krwPerJpy: jpyAsOf(d) });
+  const flows = []; // [{ date: trade date, on: day it was applied, symbol, buy | sell }]
 
   // Value one composition on one day. Returns null if nothing could be priced.
   const valueDay = (holdings, d) => {
@@ -363,7 +372,9 @@ function walkDailyValues(events, priceRows, fxRows, base, backfillFrom = null, f
     // Share count per symbol (summed across its lots), so the chart can print volume
     // inside a bar segment when few enough holdings are selected to have room.
     const shares = new Map();
-    let total = 0, priced = false;
+    // Cost basis per symbol, for the same lots that are valued, so value − invested is gain.
+    const cost = new Map();
+    let total = 0, priced = false, invested = 0;
     for (const h of holdings.values()) {
       // Cash is worth its face amount in its own currency — no price history to look up.
       const cash = isCash(h.symbol);
@@ -373,10 +384,12 @@ function walkDailyValues(events, priceRows, fxRows, base, backfillFrom = null, f
       breakdown.set(h.symbol, (breakdown.get(h.symbol) || 0) + v);
       if (!cash) shares.set(h.symbol, (shares.get(h.symbol) || 0) + h.shares);
       if (cash) native.set(h.symbol, (native.get(h.symbol) || 0) + h.shares);
+      if (h.cost == null || invested == null) invested = null;
+      else { invested += h.cost; cost.set(h.symbol, (cost.get(h.symbol) || 0) + h.cost); }
       total += v; priced = true;
     }
     // Carry the day's FX rate so the chart can show how much of a move is currency.
-    return priced ? { total, fx: fx ?? null, breakdown, native, shares } : null;
+    return priced ? { total, fx: fx ?? null, breakdown, native, shares, invested, cost: invested == null ? null : cost } : null;
   };
 
   // Names and quote currencies come from the events regardless of which day a lot starts.
@@ -390,8 +403,20 @@ function walkDailyValues(events, priceRows, fxRows, base, backfillFrom = null, f
     // Apply every change that has taken effect by day d (last write wins per lot).
     while (ei < sorted.length && sorted[ei].effective_date <= d) {
       const ev = sorted[ei++];
+      const prev = current.get(ev.holding_id);
+      let cost = null;
+      if (ev.delta != null && Number.isFinite(Number(ev.price))) {
+        const delta = Number(ev.delta);
+        const amount = convert(Math.abs(delta) * Number(ev.price), ev.currency, base, ratesOn(ev.effective_date));
+        const prevCost = prev ? prev.cost : 0;
+        if (prevCost != null) {
+          if (delta > 0) cost = prevCost + amount;
+          else cost = prev && prev.shares > 1e-9 ? prevCost * (Number(ev.shares) / prev.shares) : 0;
+        }
+        if (!isCash(ev.symbol)) flows.push({ date: ev.effective_date, on: d, symbol: ev.symbol, [delta > 0 ? 'buy' : 'sell']: amount });
+      }
       if (ev.action === 'delete') current.delete(ev.holding_id);
-      else current.set(ev.holding_id, { symbol: ev.symbol, instrument_id: ev.instrument_id, currency: ev.currency, shares: Number(ev.shares) });
+      else current.set(ev.holding_id, { symbol: ev.symbol, instrument_id: ev.instrument_id, currency: ev.currency, shares: Number(ev.shares), cost });
     }
 
     // Backfill: before the opening date, any lot of the opening position that hasn't started
@@ -411,7 +436,23 @@ function walkDailyValues(events, priceRows, fxRows, base, backfillFrom = null, f
     days.push(synthetic ? { date: d, ...v, backfill: true } : { date: d, ...v });
   }
 
-  return { days, nameBySymbol, ccyBySymbol };
+  return { days, nameBySymbol, ccyBySymbol, flows };
+}
+
+// Sum buys and sells per symbol into the period each one belongs to: `periodOf(flow)` names
+// it, and flows whose period has no bar are dropped. Returns Map period -> { buy, sell }.
+function bucketFlows(flows, periodOf) {
+  const out = new Map();
+  for (const f of flows) {
+    const p = periodOf(f);
+    if (p == null) continue;
+    let b = out.get(p);
+    if (!b) { b = { buy: new Map(), sell: new Map() }; out.set(p, b); }
+    for (const side of ['buy', 'sell']) {
+      if (f[side] != null) b[side].set(f.symbol, (b[side].get(f.symbol) || 0) + f[side]);
+    }
+  }
+  return out;
 }
 
 // Shape per-period rows ([{ [labelKey]: x, total, fx, breakdown:Map }]) into the stacked
@@ -421,7 +462,11 @@ function buildSeries(rows, labelKey, nameBySymbol, ccyBySymbol = new Map()) {
   if (rows.length === 0) return { symbols: [], points: [] };
   const last = rows.at(-1).breakdown;
   const allSyms = new Set();
-  for (const r of rows) for (const sym of r.breakdown.keys()) allSyms.add(sym);
+  for (const r of rows) {
+    for (const sym of r.breakdown.keys()) allSyms.add(sym);
+    // A holding bought and sold between two closes has a flow but no value; it still needs a key.
+    for (const m of [r.buy, r.sell]) if (m) for (const sym of m.keys()) allSyms.add(sym);
+  }
   // Cash is emitted as one contiguous block at the bottom of the stack, in a fixed currency
   // order, so it reads as a single base section under the securities instead of its
   // currencies being scattered through them by size. Securities keep size ordering.
@@ -451,6 +496,21 @@ function buildSeries(rows, labelKey, nameBySymbol, ccyBySymbol = new Map()) {
       point.shares = {};
       for (const [sym, n] of r.shares) point.shares[keyBySym.get(sym)] = n;
     }
+    // What was paid for the same holdings (null when unknown, e.g. a backfilled period),
+    // per series, and the money that went into and came out of each holding this period.
+    if (r.invested !== undefined) {
+      point.invested = r.invested;
+      if (r.cost) {
+        point.cost = {};
+        for (const [sym, v] of r.cost) point.cost[keyBySym.get(sym)] = v;
+      }
+    }
+    for (const side of ['buy', 'sell']) {
+      if (r[side] && r[side].size > 0) {
+        point[side] = {};
+        for (const [sym, v] of r[side]) point[side][keyBySym.get(sym)] = v;
+      }
+    }
     return point;
   });
   return { symbols, points };
@@ -465,7 +525,7 @@ function buildSeries(rows, labelKey, nameBySymbol, ccyBySymbol = new Map()) {
 // month's average KRW-per-USD rate, the currency component behind the bar's move.
 export function monthlyAverageValues(events, priceRows, fxRows, base, backfillFrom = null, fxJpyRows = []) {
   if (!events || events.length === 0) return { symbols: [], points: [] };
-  const { days, nameBySymbol, ccyBySymbol } = walkDailyValues(events, priceRows, fxRows, base, backfillFrom, fxJpyRows);
+  const { days, nameBySymbol, ccyBySymbol, flows } = walkDailyValues(events, priceRows, fxRows, base, backfillFrom, fxJpyRows);
 
   const monthAgg = new Map(); // ym -> { count, fxSum, fxCount, backfill, bySymbol, lastCash, lastNative }
   for (const day of days) {
@@ -475,6 +535,7 @@ export function monthlyAverageValues(events, priceRows, fxRows, base, backfillFr
       agg = {
         count: 0, fxSum: 0, fxCount: 0, backfill: false,
         bySymbol: new Map(), lastCash: new Map(), lastNative: new Map(), lastShares: new Map(),
+        costBySymbol: new Map(), lastCashCost: new Map(), costKnown: true,
       };
       monthAgg.set(ym, agg);
     }
@@ -496,7 +557,19 @@ export function monthlyAverageValues(events, priceRows, fxRows, base, backfillFr
     agg.lastNative = new Map(day.native || []);
     // Volume is a count, so like cash it takes the month's CLOSING position.
     agg.lastShares = new Map(day.shares || []);
+    // Invested follows the value's own rules (securities averaged, cash closing), so the
+    // gap between the bar and the invested line is the month's gain like for like.
+    if (day.cost == null) agg.costKnown = false;
+    else {
+      for (const [sym, v] of day.cost) {
+        if (!isCash(sym)) agg.costBySymbol.set(sym, (agg.costBySymbol.get(sym) || 0) + v);
+      }
+      agg.lastCashCost = new Map([...day.cost].filter(([sym]) => isCash(sym)));
+    }
   }
+  // A trade belongs to the month it was made in, even when it only shows on the next
+  // trading day's close (a buy on the 31st that falls on a weekend).
+  const flowsByMonth = bucketFlows(flows, f => (monthAgg.has(f.date.slice(0, 7)) ? f.date.slice(0, 7) : f.on.slice(0, 7)));
 
   const rows = [...monthAgg.keys()].sort().map(ym => {
     const agg = monthAgg.get(ym);
@@ -506,10 +579,20 @@ export function monthlyAverageValues(events, priceRows, fxRows, base, backfillFr
     // Total is the sum of the bands as drawn, so the on-bar figure always matches the stack.
     let total = 0;
     for (const v of breakdown.values()) total += v;
+    let cost = null, invested = null;
+    if (agg.costKnown) {
+      cost = new Map();
+      for (const [sym, sum] of agg.costBySymbol) cost.set(sym, sum / agg.count);
+      for (const [sym, v] of agg.lastCashCost) cost.set(sym, v);
+      invested = 0;
+      for (const v of cost.values()) invested += v;
+    }
+    const f = flowsByMonth.get(ym);
     return {
       month: ym, total, breakdown, native: agg.lastNative, shares: agg.lastShares,
       fx: agg.fxCount ? agg.fxSum / agg.fxCount : null,
       backfill: agg.backfill,
+      invested, cost, buy: f?.buy, sell: f?.sell,
     };
   });
   return buildSeries(rows, 'month', nameBySymbol, ccyBySymbol);
@@ -520,8 +603,14 @@ export function monthlyAverageValues(events, priceRows, fxRows, base, backfillFr
 // day's KRW-per-USD rate.
 export function dailyValues(events, priceRows, fxRows, base, backfillFrom = null, fxJpyRows = []) {
   if (!events || events.length === 0) return { symbols: [], points: [] };
-  const { days, nameBySymbol, ccyBySymbol } = walkDailyValues(events, priceRows, fxRows, base, backfillFrom, fxJpyRows);
-  return buildSeries(days, 'date', nameBySymbol, ccyBySymbol);
+  const { days, nameBySymbol, ccyBySymbol, flows } = walkDailyValues(events, priceRows, fxRows, base, backfillFrom, fxJpyRows);
+  // Daily bars: a trade shows on the close it first counts in.
+  const byDay = bucketFlows(flows, f => f.on);
+  const rows = days.map(d => {
+    const f = byDay.get(d.date);
+    return f ? { ...d, buy: f.buy, sell: f.sell } : d;
+  });
+  return buildSeries(rows, 'date', nameBySymbol, ccyBySymbol);
 }
 
 // Append a holding-change event to the log, dated today (server local time). `action`
