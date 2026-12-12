@@ -5,6 +5,7 @@ import { useLiveQuotes } from '../useLiveQuotes.js';
 import MptPanel from './MptPanel.jsx';
 import PortfolioValueChart from './PortfolioValueChart.jsx';
 import PortfolioAnalytics from './PortfolioAnalytics.jsx';
+import DividendPanel, { DividendCards, useDividendData, withLivePrices } from './DividendPanel.jsx';
 import { t, isKo } from '../i18n.jsx';
 
 function fmtNum(n, d = 2) {
@@ -54,6 +55,11 @@ function toBase(amount, currency, base, rates) {
   const out = fromKrw(toKrw(amount, currency), base);
   return out == null ? amount : out;
 }
+// Local 'YYYY-MM-DD' for today, the default trade date.
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 const field = { background: 'var(--panel-2)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '6px 8px', fontSize: 13 };
 // Subtle cue that a value is double-click editable.
 const editableHint = { borderBottom: '1px dashed var(--text-dim)', paddingBottom: 1 };
@@ -100,6 +106,8 @@ export default function PortfolioDetail() {
   // so the hook order stays stable across loading/error renders. Cash has no symbol.
   const liveSymbols = (data?.holdings || []).filter(h => !isCash(h.symbol)).map(h => h.symbol);
   const { quotes: liveQuotes, err: liveErr } = useLiveQuotes(liveSymbols);
+  // Dividend yield, yield on cost and total return: cards up top, per-holding table below.
+  const dividendsStored = useDividendData(id, ver);
 
   const deletePortfolio = async () => {
     if (!window.confirm(t('Delete portfolio "{name}" and all its holdings? This cannot be undone.', { name: data?.name }))) return;
@@ -192,6 +200,12 @@ export default function PortfolioDetail() {
     for (const h of holdings) h.weight = (Number(h.market_value_base) || 0) / liveValue;
   }
   // ---------------------------------------------------------------------------
+
+  // The dividend figures follow the same live prices as the cards above.
+  const dividends = withLivePrices(
+    dividendsStored,
+    overlaid ? Object.fromEntries(holdings.filter(h => !isCash(h.symbol)).map(h => [h.symbol, h.latest_close])) : null,
+  );
 
   // Show the securities/cash split on the value & cost cards only when cash is held.
   const hasCash = (tot.cash_value || 0) > 0;
@@ -342,15 +356,22 @@ export default function PortfolioDetail() {
       )}
 
       <div className="grid-6">
+        {/* Market Value, Cost Basis and Total Gain are the same amounts in won, so each
+            card carries its KRW figure under the base-currency one. */}
         <Metric
           label="Market Value" value={fmtMoney(tot.market_value, ccy)}
+          alt={showKrwCards && fmtMoney(toKrw(tot.market_value), 'KRW')}
           sub={hasCash && <SecCashSub securities={tot.securities_value} cash={tot.cash_value} ccy={ccy} fmt={fmtMoney} />}
         />
         <Metric
           label="Cost Basis" value={fmtMoney(tot.cost_basis, ccy)}
+          alt={showKrwCards && fmtMoney(toKrw(tot.cost_basis), 'KRW')}
           sub={hasCash && <SecCashSub securities={tot.securities_cost} cash={tot.cash_value} ccy={ccy} fmt={fmtMoney} />}
         />
-        <Metric label="Total Gain" value={fmtMoney(tot.gain, ccy)} color={cls(tot.gain)} />
+        <Metric
+          label="Total Gain" value={fmtMoney(tot.gain, ccy)} color={cls(tot.gain)}
+          alt={showKrwCards && <span className={cls(tot.gain)}>{fmtMoney(toKrw(tot.gain), 'KRW')}</span>}
+        />
         <Metric
           label="Inception" value={fmtPct(tot.return_inception)} color={cls(tot.return_inception)}
           sub={hasCash && <CashInclSub value={tot.return_inception_with_cash} />}
@@ -361,25 +382,17 @@ export default function PortfolioDetail() {
           caption={t('Today’s holdings, as if owned since Jan 1. Prices only.')}
           title={t("Looks only at the shares you own today. Pretends you owned them since Jan 1. Ignores when you bought, exchange-rate changes and dividends. Answers: how good is my current mix?")}
         />
-        <YtdProfitCard p={ytdProfit?.[ccy]} ccy={ccy} reviewTo={review?.currencies ? `/portfolios/${id}/review` : null} year={review?.year} />
+        <YtdProfitCard
+          p={ytdProfit?.[ccy]} ccy={ccy} krw={showKrwCards ? ytdProfit?.KRW : null}
+          reviewTo={review?.currencies ? `/portfolios/${id}/review` : null} year={review?.year}
+        />
       </div>
 
-      {showKrwCards && (
-        <div className="grid-4" style={{ marginTop: 16 }}>
-          <Metric
-            label="Market Value (KRW)" value={fmtMoney(toKrw(tot.market_value), 'KRW')}
-            sub={hasCash && <SecCashSub securities={toKrw(tot.securities_value)} cash={toKrw(tot.cash_value)} ccy="KRW" fmt={fmtMoney} />}
-          />
-          <Metric
-            label="Cost Basis (KRW)" value={fmtMoney(toKrw(tot.cost_basis), 'KRW')}
-            sub={hasCash && <SecCashSub securities={toKrw(tot.securities_cost)} cash={toKrw(tot.cash_value)} ccy="KRW" fmt={fmtMoney} />}
-          />
-          <Metric label="Total Gain (KRW)" value={fmtMoney(toKrw(tot.gain), 'KRW')} color={cls(tot.gain)} />
-          <YtdProfitCard p={ytdProfit?.KRW} ccy="KRW" label="YTD Profit (KRW)" />
-        </div>
-      )}
+      {hasHoldings && <DividendCards data={dividends} />}
 
       {hasHoldings && <PortfolioValueChart portfolioId={id} base={ccy} reloadKey={ver} />}
+
+      {hasHoldings && <DividendPanel data={dividends} />}
 
       <div className="panel">
         <AddHoldingForm portfolioId={id} full={full} onAdded={load} embedded accounts={accounts} holdings={holdings} />
@@ -581,11 +594,13 @@ export default function PortfolioDetail() {
   );
 }
 
-function Metric({ label, value, color, sub, title, caption }) {
+// `alt` is the same figure in a second currency, shown right under the headline value.
+function Metric({ label, value, color, sub, title, caption, alt }) {
   return (
     <div className="panel" title={title}>
       <div className="metric-label">{t(label)}</div>
       <div className={`metric ${color || ''}`} style={{ fontSize: 20 }}>{value}</div>
+      {alt && <div style={{ fontSize: 13, color: 'var(--text-dim)', marginTop: 2 }}>{alt}</div>}
       {caption && <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: 4, lineHeight: 1.4 }}>{caption}</div>}
       {sub && <div style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: 6, lineHeight: 1.5 }}>{sub}</div>}
     </div>
@@ -595,13 +610,23 @@ function Metric({ label, value, color, sub, title, caption }) {
 // What the securities actually made since Jan 1, in one currency (see the backend's
 // services/periodProfit.js): the money-weighted return, and how much came from prices
 // and the exchange rate versus dividends.
-function YtdProfitCard({ p, ccy, label = 'YTD Profit', reviewTo, year }) {
+//
+// `krw` is the same year computed in won. Unlike the other cards it is NOT a conversion:
+// each purchase and dividend is valued at its own day's rate, so a moving won makes the
+// two differ (even in sign), and the won figure carries its own % beside it.
+function YtdProfitCard({ p, ccy, label = 'YTD Profit', reviewTo, year, krw }) {
   if (!p) return <Metric label={label} value="–" />;
   return (
     <Metric
       label={label}
       value={fmtMoney(p.profit, ccy)}
       color={cls(p.profit)}
+      alt={krw && (
+        <span title={t('YTD Profit differs by currency. When the won strengthens, dollar holdings lose value in won and won holdings gain value in dollars. The same year can be a loss in won and a gain in dollars.')}>
+          <span className={cls(krw.profit)}>{fmtMoney(krw.profit, 'KRW')}</span>
+          {' · '}<span className={cls(krw.return)}>{fmtPct(krw.return)}</span>
+        </span>
+      )}
       caption={t('Your money, from the day you bought. With exchange rates and dividends.')}
       title={t('Counts each purchase from the day you bought it, at the price you paid. Includes exchange-rate changes and dividends after tax. Answers: how much did my money really make? The % is profit ÷ (Dec 31 value + purchases).')}
       sub={
@@ -670,6 +695,9 @@ function AddHoldingForm({ portfolioId, full, onAdded, embedded, accounts = [], h
   const [price, setPrice] = useState('');
   const [avgCost, setAvgCost] = useState(''); // optional override of the lot's resulting average
   const [account, setAccount] = useState(''); // optional label so the same ticker can be added per account
+  // The day the shares were bought. Dividends count only for shares held before each
+  // ex-dividend date, so a purchase entered late must carry its real date.
+  const [tradeDate, setTradeDate] = useState(today());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [ok, setOk] = useState(null);
@@ -717,7 +745,7 @@ function AddHoldingForm({ portfolioId, full, onAdded, embedded, accounts = [], h
     }
   };
 
-  const clearSelection = () => { setSelected(null); setMeta(null); setQuery(''); setShares(''); setPrice(''); setAvgCost(''); setAccount(''); setErr(null); };
+  const clearSelection = () => { setSelected(null); setMeta(null); setQuery(''); setShares(''); setPrice(''); setAvgCost(''); setAccount(''); setTradeDate(today()); setErr(null); };
 
   // The lot this buy would land in — same ticker AND same account. Present means we're
   // adding volume to something already held, so its average cost is worth showing.
@@ -735,9 +763,10 @@ function AddHoldingForm({ portfolioId, full, onAdded, embedded, accounts = [], h
       if (price !== '' && Number(price) > 0) body.price = Number(price);
       if (avgCost !== '' && Number(avgCost) > 0) body.avg_cost = Number(avgCost);
       if (account.trim()) body.account = account.trim();
+      if (tradeDate) body.trade_date = tradeDate;
       const r = await api.addHolding(portfolioId, body);
       setOk(`${t('Added')} ${r.symbol}${r.account ? ` (${r.account})` : ''} — ${fmtShares(r.shares)} @ ${fmtNum(r.cost_price)} ${r.currency}`);
-      setSelected(null); setMeta(null); setQuery(''); setShares(''); setPrice(''); setAvgCost(''); setAccount('');
+      setSelected(null); setMeta(null); setQuery(''); setShares(''); setPrice(''); setAvgCost(''); setAccount(''); setTradeDate(today());
       onAdded?.();
     } catch (e2) {
       setErr(e2.message);
@@ -822,6 +851,13 @@ function AddHoldingForm({ portfolioId, full, onAdded, embedded, accounts = [], h
           )}
           <Labeled label="Account (optional)">
             <AccountInput value={account} onChange={setAccount} accounts={accounts} disabled={busy} />
+          </Labeled>
+          <Labeled label="Trade date">
+            <input
+              type="date" value={tradeDate} max={today()} onChange={e => setTradeDate(e.target.value)} disabled={busy}
+              title={t('The day you bought. Dividends count only for shares held before each ex-dividend date.')}
+              style={{ ...field, width: 150 }}
+            />
           </Labeled>
           <button className="btn" type="submit" disabled={busy || !(Number(shares) > 0)}>
             {busy ? t('Adding…') : t('Add holding')}

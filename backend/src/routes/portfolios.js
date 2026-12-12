@@ -5,6 +5,7 @@ import { fetchQuotes } from '../services/priceFetcher.js';
 import { TRADING_DAYS, riskStats, toReturns, pearsonMaps } from '../services/stats.js';
 import { loadTransactions, transactionsToEvents, rederivePortfolioHoldings, findOversell } from '../services/ledgerService.js';
 import { yearReview, yearHistory } from '../services/periodProfit.js';
+import { loadDividendSummary } from '../services/dividendSummary.js';
 import {
   HttpError, badRequest, parseId, parseTradeDate, parseShares, parsePrice, parseAccount, provided, todayLocal,
   MIN_PRICE, MAX_PRICE, MIN_SHARES,
@@ -618,6 +619,33 @@ portfoliosRouter.get('/:id/ytd-profit', async (req, res, next) => {
     const year = /^\d{4}$/.test(String(req.query.year || '')) ? Number(req.query.year) : undefined;
     const review = await yearReview(rows[0].id, currencies, await getFxRates(), { year });
     res.json(review || { currencies: null, checks: [], fx: null });
+  } catch (e) { next(e); }
+});
+
+// Dividend yield, yield on cost and total return since the first purchase, per holding
+// and for the portfolio (see services/dividendSummary.js). In the portfolio's base currency.
+portfoliosRouter.get('/:id/dividends', async (req, res, next) => {
+  try {
+    const rows = await query(`SELECT id, base_currency FROM portfolios WHERE id = ?`, [req.params.id]);
+    if (rows.length === 0) return res.status(404).json({ error: 'Portfolio not found' });
+    const base = rows[0].base_currency;
+    // Only today's lots and latest closes are needed: loadHoldings' historical-close
+    // subqueries (seconds on a large portfolio) would just be thrown away here.
+    const [fx, lots] = await Promise.all([
+      getFxRates(),
+      query(
+        `SELECT h.id, h.symbol, h.account, h.shares, h.cost_price, h.currency, i.display_name,
+                lp.close_px AS latest_close, lp.trade_date AS latest_date
+           FROM portfolio_holdings h
+           LEFT JOIN instruments i ON i.symbol = h.symbol COLLATE utf8mb4_unicode_ci
+           LEFT JOIN v_latest_prices lp ON lp.instrument_id = i.id
+          WHERE h.portfolio_id = ?`,
+        [rows[0].id]
+      ),
+    ]);
+    const { holdings } = computePortfolio(lots, base, fx);
+    const summary = await loadDividendSummary(rows[0].id, base, fx, holdings, { today: todayLocal() });
+    res.json({ base_currency: base, ...(summary || { by_symbol: [], totals: null }) });
   } catch (e) { next(e); }
 });
 
