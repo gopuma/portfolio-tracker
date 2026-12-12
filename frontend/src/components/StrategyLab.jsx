@@ -8,6 +8,7 @@ import { t, isKo } from '../i18n.jsx';
 import {
   INDEXES, RATE_SERIES, KR_TAX, buildMarket, mixPath, runPlan, windowsMonths, ymAdd, monthDiff, summarize, regimes, sampleDays, growthStats,
 } from '../strategyLab.js';
+import PlanMood from './PlanMood.jsx'; // "How it felt along the way" under the plan chart
 
 /**
  * Strategy Lab: what saving monthly into a leveraged index fund would have done, keeping
@@ -670,6 +671,7 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
           </ComposedChart>
         </ResponsiveContainer>
       </div>
+      <PlanMood market={m} a={a} b={b} plan={plan} s={s} fund={fund} bench={bench} money={money} rows={runs.plan.points} />
 
       {s.period !== 'none' && s.share < 100 && (
         <>

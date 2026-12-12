@@ -323,3 +323,14 @@ tr:hover td { background: var(--panel-2); }
 
 /* Strategy Lab: how fresh the history is, beside the button that fills it in. */
 .lab-fresh { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: -4px 4px 16px; font-size: 12px; color: var(--text-dim); }
+
+/* ---- Strategy Lab: how it felt along the way (components/PlanMood.jsx) ---- */
+:root { --mood-calm: #4ade80; --mood-uneasy: #facc15; --mood-fear: #f97316; --mood-panic: #ef4444; --mood-despair: #c026d3; }
+:root[data-theme="light"] { --mood-calm: #16a34a; --mood-uneasy: #ca8a04; --mood-fear: #ea580c; --mood-panic: #dc2626; --mood-despair: #86198f; }
+.mood { margin-top: 10px; }
+.mood-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--text-dim); margin: 4px 0 6px; }
+.mood-legend span { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
+.mood-legend i { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
+.mood-legend em { font-style: normal; color: var(--text-dim); }
+.mood-table { margin-top: 10px; }
+.mood-table td small.lab-x { display: block; margin: 2px 0 0; }

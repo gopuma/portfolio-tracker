@@ -100,7 +100,7 @@ export const KR_TAX = { rate: 0.22, allowanceKrw: 2_500_000 };
  * With neither cost it is simply the holdings' value.
  *
  * Returns { paid, final, multiple, irr, maxDD, worstVsPaid, taxPaid, taxAtEnd, feesPaid }
- * and, with `path`, the value every ~week ({ i, fund, cash, paid }) and each rebalance
+ * and, with `path`, the value every ~week (every day with `path: 'daily'`) ({ i, fund, cash, paid }) and each rebalance
  * ({ i, amount }: + bought the fund, − sold it). `multiple` and `irr` are null when nothing
  * was invested. `taxPaid` is the tax paid during the plan, `taxAtEnd` the tax due when
  * everything is sold at the end; `feesPaid` includes the commission on that last sale.
@@ -154,7 +154,7 @@ export function runPlan(m, a, b, { L, w, period, amount = 1, initial = 0, path =
     const tot = h + c;
     if (tot > peak) peak = tot; else if (peak > 0) maxDD = Math.min(maxDD, tot / peak - 1);
     if (paid > 0) worst = Math.min(worst, tot / paid);
-    if (points && ((i - a) % 5 === 0 || i === b || m.monthStart[i])) points.push({ i, fund: h, cash: c, paid });
+    if (points && (path === 'daily' || (i - a) % 5 === 0 || i === b || m.monthStart[i])) points.push({ i, fund: h, cash: c, paid });
   }
   // Sell everything on the last day: the commission, this year's tax, and anything still owed.
   const cashOut = c + sell(h);
