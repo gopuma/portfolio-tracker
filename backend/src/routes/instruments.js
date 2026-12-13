@@ -2,14 +2,17 @@ import express from 'express';
 import { query, getInstrument } from '../db.js';
 import { fetchAndStorePrices, fetchQuoteMeta, searchSymbols } from '../services/priceFetcher.js';
 import { predictAndStore } from '../services/prediction.js';
+import { resolveSymbol } from '../services/instrumentService.js';
 
 export const instrumentsRouter = express.Router();
 
 const ASSET_CLASSES = ['STOCK', 'ETF', 'BOND_ETF', 'COMMODITY', 'CASH', 'CRYPTO', 'REIT'];
 const BACKFILL_DAYS = 1825; // ~5 years on add, so risk/volatility metrics work out of the box
 
-// Instruments other features depend on — not removable (gold-gap, FX/VIX cards, alpha/beta benchmarks).
-const PROTECTED = new Set(['GC=F', 'KRX-GOLD-SPOT', 'KRW=X', '^VIX', '^GSPC', '^KS11']);
+// Instruments other features depend on — not removable (gold-gap, FX/VIX cards, alpha/beta
+// benchmarks). KRW=X and JPYKRW=X are the two exchange rates every conversion runs through:
+// without JPYKRW=X nothing held in yen could be valued.
+const PROTECTED = new Set(['GC=F', 'KRX-GOLD-SPOT', 'KRW=X', 'JPYKRW=X', '^VIX', '^GSPC', '^KS11']);
 
 /**
  * Add a new tracked ticker, then backfill its price history into MySQL.
@@ -25,8 +28,9 @@ instrumentsRouter.post('/', async (req, res, next) => {
     if (!['US', 'KR'].includes(market)) return res.status(400).json({ error: "market must be 'US' or 'KR'" });
     asset_class = ASSET_CLASSES.includes(asset_class) ? asset_class : 'STOCK';
 
-    // Korean tickers on Yahoo use the .KS suffix — apply it if the user omitted it.
-    if (market === 'KR' && /^\d{6}$/.test(symbol)) symbol = `${symbol}.KS`;
+    // A bare Korean code becomes .KS (KOSPI) or .KQ (KOSDAQ), whichever exists.
+    let looked = null;
+    if (market === 'KR') ({ symbol, meta: looked } = await resolveSymbol(symbol));
 
     const existing = await getInstrument(symbol);
     if (existing) {
@@ -37,7 +41,7 @@ instrumentsRouter.post('/', async (req, res, next) => {
     }
 
     // Validate on Yahoo and pull a default name/currency.
-    const meta = await fetchQuoteMeta(symbol);
+    const meta = looked || await fetchQuoteMeta(symbol);
     if (!meta) return res.status(404).json({ error: `Ticker "${symbol}" not found on Yahoo Finance` });
 
     const finalName = (display_name || '').trim() || meta.name || symbol;
@@ -155,11 +159,12 @@ instrumentsRouter.get('/lookup', async (req, res, next) => {
   try {
     const symbol = (req.query.symbol || '').trim();
     if (!symbol) return res.status(400).json({ error: 'symbol query param is required' });
-    const meta = await fetchQuoteMeta(/^\d{6}$/.test(symbol) ? `${symbol}.KS` : symbol);
+    const { symbol: resolved, meta: looked } = await resolveSymbol(symbol);
+    const meta = looked || await fetchQuoteMeta(resolved);
     if (meta) return res.json(meta);
     // Not on Yahoo (e.g. synthetic KRX-GOLD-SPOT) — fall back to the tracked
     // instrument's latest stored close so the form can still auto-fill a price.
-    const inst = await getInstrument(symbol);
+    const inst = await getInstrument(resolved);
     if (inst) {
       const latest = await query(`SELECT close_px FROM v_latest_prices WHERE instrument_id = ?`, [inst.id]);
       return res.json({
@@ -176,18 +181,34 @@ instrumentsRouter.get('/lookup', async (req, res, next) => {
 });
 
 /**
+ * Instruments a portfolio needs: held now, or traded at any time. A fully sold ticker still
+ * carries the price history behind past years' reviews and the value chart, so deleting it
+ * (which cascades to its prices and dividends) would quietly change those figures.
+ */
+const IN_USE_SQL = `SELECT DISTINCT symbol FROM portfolio_holdings
+                    UNION SELECT DISTINCT symbol FROM transactions`;
+
+/**
  * Bulk-remove tracked tickers (and their cascaded price/sentiment/prediction rows).
- * Optional ?market=US|KR scopes it. Protected reference instruments are always kept.
+ * Optional ?market=US|KR scopes it. Protected reference instruments are always kept, and
+ * any instrument a portfolio holds or has ever traded is only taken off the watchlist.
  */
 instrumentsRouter.delete('/', async (req, res, next) => {
   try {
     const { market } = req.query;
     const prot = [...PROTECTED];
-    const params = [...prot];
-    let sql = `DELETE FROM instruments WHERE symbol NOT IN (${prot.map(() => '?').join(',')})`;
-    if (market) { sql += ' AND market = ?'; params.push(market); }
-    const r = await query(sql, params);
-    res.json({ deleted: r.affectedRows ?? 0, market: market || 'all' });
+    const scope = market ? ' AND market = ?' : '';
+    const params = market ? [...prot, market] : prot;
+    const notProtected = `symbol NOT IN (${prot.map(() => '?').join(',')})${scope}`;
+    const hidden = await query(
+      `UPDATE instruments SET watchlist = 0 WHERE ${notProtected} AND symbol IN (SELECT symbol FROM (${IN_USE_SQL}) used)`,
+      params
+    );
+    const r = await query(
+      `DELETE FROM instruments WHERE ${notProtected} AND symbol NOT IN (SELECT symbol FROM (${IN_USE_SQL}) used)`,
+      params
+    );
+    res.json({ deleted: r.affectedRows ?? 0, hidden: hidden.affectedRows ?? 0, market: market || 'all' });
   } catch (e) { next(e); }
 });
 
@@ -200,12 +221,13 @@ instrumentsRouter.delete('/:symbol', async (req, res, next) => {
     }
     const inst = await getInstrument(symbol);
     if (!inst) return res.status(404).json({ error: 'Not found' });
-    // If a portfolio still holds this symbol, hide it from the watchlist instead of
-    // deleting (deleting would orphan the holding and lose its price history).
-    const used = await query('SELECT COUNT(*) AS n FROM portfolio_holdings WHERE symbol = ?', [symbol]);
+    // If a portfolio holds this symbol, or ever traded it, hide it from the watchlist instead
+    // of deleting: deleting would lose the price history the holding, past years' reviews
+    // and the value chart are computed from.
+    const used = await query(`SELECT COUNT(*) AS n FROM (${IN_USE_SQL}) used WHERE symbol = ?`, [symbol]);
     if (Number(used[0].n) > 0) {
       await query('UPDATE instruments SET watchlist = 0 WHERE id = ?', [inst.id]);
-      return res.json({ hidden: 1, symbol, note: 'Still held in a portfolio — removed from the watchlist but kept for the portfolio.' });
+      return res.json({ hidden: 1, symbol, note: 'Used by a portfolio (held now or traded before) — removed from the watchlist but kept for the portfolio.' });
     }
     await query('DELETE FROM instruments WHERE id = ?', [inst.id]);
     res.json({ deleted: 1, symbol });

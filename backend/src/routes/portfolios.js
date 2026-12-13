@@ -3,7 +3,7 @@ import { query, withTransaction } from '../db.js';
 import { ensureTrackedInstrument } from '../services/instrumentService.js';
 import { fetchQuotes } from '../services/priceFetcher.js';
 import { TRADING_DAYS, riskStats, toReturns, pearsonMaps } from '../services/stats.js';
-import { loadTransactions, transactionsToEvents, rederivePortfolioHoldings, findOversell } from '../services/ledgerService.js';
+import { loadTransactions, transactionsToEvents, rederivePortfolioHoldings, findOversell, avgCostScale } from '../services/ledgerService.js';
 import { yearReview, yearHistory } from '../services/periodProfit.js';
 import { loadDividendSummary } from '../services/dividendSummary.js';
 import {
@@ -82,9 +82,10 @@ function dateOf(d) {
  * `rates` is { krwPerUsd, krwPerJpy }; a bare number is read as krwPerUsd, which is what
  * the day-by-day chart walk passes when it only has that day's USD/KRW close.
  *
- * An unsupported currency, or a missing rate for the pair in hand, returns the amount
- * unconverted — the long-standing behaviour, so a stray EUR/BRL holding is counted at
- * face rather than dropped.
+ * An unsupported currency, or a missing rate for the pair in hand, returns null: the
+ * amount is not valued. Counting it at face instead would add ₩10,000,000 to a dollar
+ * portfolio as $10,000,000, or a BRL holding as if it were dollars. Callers leave a null
+ * out of their sums and list the holding (computePortfolio's totals.unvalued).
  */
 function convert(amount, currency, base, rates) {
   if (amount == null) return null;
@@ -103,8 +104,7 @@ function convert(amount, currency, base, rates) {
     if (ccy === 'JPY') return krwPerJpy ? krw / krwPerJpy : null;
     return null;
   };
-  const out = fromKrw(toKrw(amount, currency), base);
-  return out == null ? amount : out;
+  return fromKrw(toKrw(amount, currency), base);
 }
 
 // Holdings with latest + historical closes for one portfolio.
@@ -192,6 +192,12 @@ export function computePortfolio(rows, base, fx) {
     };
   });
 
+  // Holdings that have a value in their own currency but none in the base currency (no
+  // exchange rate, or a currency the app doesn't convert). Left out of every total below;
+  // the page lists them so the totals aren't silently short.
+  const unvalued = holdings
+    .filter(h => h.market_value != null && h.market_value_base == null)
+    .map(h => ({ symbol: h.symbol, account: h.account, currency: h.currency }));
   const totalValue = holdings.reduce((a, h) => a + (h.market_value_base || 0), 0);
   const totalCost = holdings.reduce((a, h) => a + (h.cost_basis_base || 0), 0);
   for (const h of holdings) h.weight = totalValue > 0 ? (h.market_value_base || 0) / totalValue : null;
@@ -219,8 +225,10 @@ export function computePortfolio(rows, base, fx) {
       const then = r[closeKey] != null ? Number(r[closeKey]) : null;
       if (latest == null || then == null || !(then > 0)) continue;
       const shares = Number(r.shares);
-      startSum += convert(shares * then, r.currency, base, fx);
-      endSum += convert(shares * latest, r.currency, base, fx);
+      const a = convert(shares * then, r.currency, base, fx), b = convert(shares * latest, r.currency, base, fx);
+      if (a == null || b == null) continue; // not valued (no exchange rate)
+      startSum += a;
+      endSum += b;
     }
     return {
       sec: startSum > 0 ? endSum / startSum - 1 : null,
@@ -233,6 +241,7 @@ export function computePortfolio(rows, base, fx) {
     holdings,
     totals: {
       base_currency: base,
+      unvalued,
       market_value: totalValue,
       cost_basis: totalCost,
       // Securities vs. cash split (base currency) so the cards can show cash separately.
@@ -381,6 +390,7 @@ function walkDailyValues(events, priceRows, fxRows, base, backfillFrom = null, f
       const px = cash ? 1 : priceAsOf(h.instrument_id, d);
       if (px == null || (h.currency !== base && fx == null)) continue; // can't value this lot today
       const v = convert(h.shares * px, h.currency, base, rates);
+      if (v == null) continue; // no rate for its currency that day: not valued
       breakdown.set(h.symbol, (breakdown.get(h.symbol) || 0) + v);
       if (!cash) shares.set(h.symbol, (shares.get(h.symbol) || 0) + h.shares);
       if (cash) native.set(h.symbol, (native.get(h.symbol) || 0) + h.shares);
@@ -409,11 +419,11 @@ function walkDailyValues(events, priceRows, fxRows, base, backfillFrom = null, f
         const delta = Number(ev.delta);
         const amount = convert(Math.abs(delta) * Number(ev.price), ev.currency, base, ratesOn(ev.effective_date));
         const prevCost = prev ? prev.cost : 0;
-        if (prevCost != null) {
+        if (prevCost != null && amount != null) {
           if (delta > 0) cost = prevCost + amount;
           else cost = prev && prev.shares > 1e-9 ? prevCost * (Number(ev.shares) / prev.shares) : 0;
         }
-        if (!isCash(ev.symbol)) flows.push({ date: ev.effective_date, on: d, symbol: ev.symbol, [delta > 0 ? 'buy' : 'sell']: amount });
+        if (!isCash(ev.symbol) && amount != null) flows.push({ date: ev.effective_date, on: d, symbol: ev.symbol, [delta > 0 ? 'buy' : 'sell']: amount });
       }
       if (ev.action === 'delete') current.delete(ev.holding_id);
       else current.set(ev.holding_id, { symbol: ev.symbol, instrument_id: ev.instrument_id, currency: ev.currency, shares: Number(ev.shares), cost });
@@ -1005,12 +1015,25 @@ async function rederiveAndCheck(q, pid) {
 }
 
 /**
+ * Refuse to buy into a security quoted in a currency the app can't convert (only USD, KRW
+ * and JPY have exchange rates). It would be left out of every total, so better to say so
+ * up front. Selling an existing lot stays allowed, so one can still be closed out.
+ */
+function assertConvertible(inst) {
+  if (!CASH_CURRENCIES.includes(inst.currency)) {
+    throw badRequest(`${inst.symbol} is quoted in ${inst.currency}. This app can only value holdings in ${CASH_CURRENCIES.join(', ')}, so it would be left out of every total.`);
+  }
+}
+
+/**
  * Rewrite a lot's buy prices so its derived average cost equals `target`.
  *
  * Cost basis is derived from the ledger (average cost over the buys), so it can't just be
  * written to the holdings cache — the next re-derive would overwrite it. Instead the buys
- * are rescaled by target/currentAvg, which lands the average exactly on target while
- * keeping the relative shape of the purchase history. When the current average is zero (or
+ * are rescaled by target ÷ the derived average (see avgCostScale), which lands the average
+ * exactly on target while keeping the relative shape of the purchase history. The derived
+ * average is the one after sells, not the plain average of every buy ever: the two differ
+ * once a lot has been partly sold and bought again. When the derived average is zero (or
  * unusable) every buy is set flat to the target instead.
  *
  * Only prices change, never shares — so the value chart, which reads share counts alone,
@@ -1018,18 +1041,17 @@ async function rederiveAndCheck(q, pid) {
  * can't leave the lot half-rescaled. Returns the number of ledger rows touched.
  */
 async function setLotAverageCost(q, portfolioId, symbol, account, target) {
-  const buys = await q(
-    `SELECT id, shares, price FROM transactions
-      WHERE portfolio_id = ? AND symbol = ? AND account = ? AND side = 'buy'
+  const lot = await q(
+    `SELECT id, symbol, account, side, shares, price, currency
+       FROM transactions
+      WHERE portfolio_id = ? AND symbol = ? AND account = ? AND side IN ('buy', 'sell')
       ORDER BY trade_date ASC, id ASC`,
     [portfolioId, symbol, account || '']
   );
+  const buys = lot.filter(t => t.side === 'buy');
   if (buys.length === 0) return 0;
 
-  const totalShares = buys.reduce((s, b) => s + Number(b.shares), 0);
-  const totalCost = buys.reduce((s, b) => s + Number(b.shares) * Number(b.price), 0);
-  const currentAvg = totalShares > 0 ? totalCost / totalShares : 0;
-  const scale = currentAvg > 0 ? target / currentAvg : null;
+  const scale = avgCostScale(lot, target);
 
   const repriced = buys.map(b => ({ id: b.id, price: scale != null ? Number(b.price) * scale : target }));
   // A skewed purchase history can push one rescaled buy outside what the column stores
@@ -1063,6 +1085,7 @@ portfoliosRouter.post('/:id/holdings', async (req, res, next) => {
 
     await assertPortfolioExists(pid);
     const { instrument: inst, latest_close: latestCloseVal } = await ensureTrackedInstrument(req.body?.symbol);
+    assertConvertible(inst);
     const price = priceInput ?? latestCloseVal;
     if (!(price >= MIN_PRICE)) throw badRequest('No price available — provide a custom price');
 
@@ -1229,6 +1252,7 @@ portfoliosRouter.post('/:id/transactions', async (req, res, next) => {
       const priceInput = provided(req.body?.price) ? parsePrice(req.body.price) : null;
       await assertPortfolioExists(pid);
       const inst = (await ensureTrackedInstrument(req.body?.symbol)).instrument;
+      if (side === 'buy') assertConvertible(inst);
       symbol = inst.symbol; currency = inst.currency;
       price = priceInput ?? (await latestClose(symbol));
       if (price == null) throw badRequest('price is required (no latest close available)');

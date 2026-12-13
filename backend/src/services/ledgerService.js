@@ -115,6 +115,21 @@ export async function rederivePortfolioHoldings(portfolioId, q = query) {
 }
 
 /**
+ * The factor to multiply every buy price of one lot by so its DERIVED average cost (the one
+ * deriveState gives, which weights later buys by the shares still held after sells) becomes
+ * `target`. `lotTxns` are that lot's buys and sells in trade order. Exact, because the
+ * derived cost is linear in the buy prices: sells take cost out at the running average, so
+ * scaling every buy by k scales every running cost, and the final average, by k.
+ *
+ * Returns null when there is no usable average to scale (the lot is fully sold, or every
+ * buy was at zero): the caller then sets the buys flat to the target.
+ */
+export function avgCostScale(lotTxns, target) {
+  const [h] = deriveState(lotTxns.filter(t => !isCashSide(t.side))).holdings;
+  return h && h.shares > EPS && h.cost_price > 0 ? target / h.cost_price : null;
+}
+
+/**
  * First point in the ledger's history where a securities lot holds negative shares, or
  * null. Walks in trade order (txns ordered by trade_date, id), so it catches more than a
  * negative end balance: deleting an early buy, or back-dating a sell ahead of the buy

@@ -94,14 +94,23 @@ const dayAfter = d => new Date(Date.parse(`${d}T00:00:00Z`) + DAY_MS).toISOStrin
  *   closes     Map symbol → [{d, v}] daily closes in the instrument currency
  *   dividends  Map symbol → [{d, v}] per-share dividends by ex-date
  *   latest     Map symbol → latest close
- *   toBase(amount, currency, date | null)  converts at that date's rate, or today's for null
- * Returns the pieces in the base currency, plus the symbols that had no price to value.
+ *   toBase(amount, currency, date | null)  converts at that date's rate, or today's for null;
+ *              null when it can't (no rate, or a currency it doesn't support)
+ * Returns the pieces in the base currency, plus the symbols that had no price, or no exchange
+ * rate, to value. Those are left out rather than counted at face value in the wrong currency.
  */
 export function periodProfit({ txns, start, end, closes, dividends, latest, toBase, taxRate = dividendTaxRate }) {
   const trades = txns.filter(t => !isCash(t.symbol) && (t.side === 'buy' || t.side === 'sell'));
   const signed = t => (t.side === 'buy' ? 1 : -1) * Number(t.shares);
   const before = dayBefore(start);
   const missing = new Set();
+  // An amount in the base currency, or 0 with the symbol listed as missing when it can't be
+  // converted: ₩10M counted as $10M would be far worse than leaving it out and saying so.
+  const inBase = (amount, ccy, date, symbol) => {
+    const v = toBase(amount, ccy, date);
+    if (v == null) { missing.add(symbol); return 0; }
+    return v;
+  };
 
   // Shares per symbol|account held strictly before a date.
   const heldBefore = date => {
@@ -120,13 +129,13 @@ export function periodProfit({ txns, start, end, closes, dividends, latest, toBa
   for (const h of heldBefore(start)) {
     const px = asOf(closes.get(h.symbol), before);
     if (px == null) { missing.add(h.symbol); continue; }
-    startValue += toBase(h.shares * px, h.currency, before);
+    startValue += inBase(h.shares * px, h.currency, before, h.symbol);
   }
 
   let bought = 0, sold = 0;
   for (const t of trades) {
     if (t.trade_date < start || t.trade_date > end) continue;
-    const amount = toBase(Number(t.shares) * tradePrice(t, closes).price, t.currency, t.trade_date);
+    const amount = inBase(Number(t.shares) * tradePrice(t, closes).price, t.currency, t.trade_date, t.symbol);
     if (t.side === 'buy') bought += amount; else sold += amount;
   }
 
@@ -137,7 +146,7 @@ export function periodProfit({ txns, start, end, closes, dividends, latest, toBa
       if (d < start || d > end) continue;
       for (const h of heldBefore(d)) {
         if (h.symbol !== sym || h.shares <= 0) continue;
-        dividendIncome += toBase(h.shares * v, h.currency, d) * (1 - taxRate(h.currency, h.account));
+        dividendIncome += inBase(h.shares * v, h.currency, d, h.symbol) * (1 - taxRate(h.currency, h.account));
       }
     }
   }
@@ -147,7 +156,7 @@ export function periodProfit({ txns, start, end, closes, dividends, latest, toBa
   for (const h of heldBefore(dayAfter(end))) {
     const px = latest.get(h.symbol);
     if (px == null) { missing.add(h.symbol); continue; }
-    endValue += toBase(h.shares * px, h.currency, null);
+    endValue += inBase(h.shares * px, h.currency, null, h.symbol);
   }
 
   const netFlows = bought - sold;
@@ -199,7 +208,7 @@ export function cashFlows(txns, start, end, toBase) {
   for (const t of txns) {
     if (!isCash(t.symbol) || t.trade_date < start || t.trade_date > end) continue;
     const ccy = t.currency || t.symbol.slice(5);
-    const amount = toBase(Number(t.shares) * (Number(t.price) || 1), ccy, t.trade_date);
+    const amount = toBase(Number(t.shares) * (Number(t.price) || 1), ccy, t.trade_date) ?? 0; // no rate: left out
     if (t.side === 'deposit') deposits += amount; else if (t.side === 'withdraw') withdrawals += amount;
   }
   return { deposits, withdrawals };
@@ -219,7 +228,7 @@ export function cashBalance(txns, end, toBase) {
     held.set(ccy, (held.get(ccy) || 0) + sign * amount);
   }
   let total = 0;
-  for (const [ccy, amount] of held) total += toBase(amount, ccy, null);
+  for (const [ccy, amount] of held) total += toBase(amount, ccy, null) ?? 0; // no rate: left out
   return total;
 }
 
@@ -320,8 +329,9 @@ export async function yearReview(portfolioId, currencies, rates, { year, today =
   };
 
   const converter = rateOn => (base) => (amount, ccy, date) => {
+    if (ccy === base) return amount;
     const a = rateOn(ccy, date), b = rateOn(base, date);
-    return a && b ? (amount * a) / b : amount; // unsupported currency: at face, as elsewhere
+    return a && b ? (amount * a) / b : null; // no rate, or an unsupported currency: not valued
   };
   const actual = converter(krwPer);
   // Every conversion at Dec 31's rate: the year as it would have gone had rates not moved.

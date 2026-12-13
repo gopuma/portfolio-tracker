@@ -9,9 +9,7 @@
  * All figures are returned in the company's NATIVE reporting currency; FX conversion
  * to a common currency is applied at read time by the route (period-average rate).
  */
-import YahooFinance from 'yahoo-finance2';
-
-const yahooFinance = new YahooFinance({ suppressNotices: ['yahooSurvey'] });
+import { yahooFinance, yfOptions } from './yahooClient.js';
 
 // Fetch a bit more history than we display (8Q / 5Y) so the ML model has enough series.
 const QUARTERLY_FROM = '2021-01-01'; // ~up to ~20 quarters where available
@@ -52,7 +50,7 @@ export async function fetchStatements(symbol) {
   const load = async (type, period1) => {
     try {
       const r = await yahooFinance.fundamentalsTimeSeries(
-        symbol, { period1, type, module: 'all' }, { validateResult: false });
+        symbol, { period1, type, module: 'all' }, yfOptions());
       const rows = (Array.isArray(r) ? r : []).filter(x => x && x.date);
       return rows.map(mapStatementRow).sort((a, b) => (a.fiscal_date < b.fiscal_date ? -1 : 1));
     } catch {
@@ -74,7 +72,7 @@ export async function fetchEstimates(symbol) {
   const q = await yahooFinance.quoteSummary(
     symbol,
     { modules: ['earningsTrend', 'financialData', 'summaryDetail', 'defaultKeyStatistics', 'price'] },
-    { validateResult: false }
+    yfOptions()
   );
 
   const fd = q.financialData || {};
