@@ -178,3 +178,19 @@ test('stock plan accounts are recognised by name', () => {
   assert.equal(isStockPayAccount('영웅문'), false);
   assert.equal(isStockPayAccount(''), false);
 });
+
+test('periodProfit: an amount with no exchange rate is left out and listed, not counted at face', () => {
+  // A BRL lot bought and still held: toBase can't convert it, so it adds nothing to profit
+  // (at face it would add R$ as if they were won) and shows in missing.
+  const toBaseNoBrl = (a, ccy) => (ccy === 'BRL' ? null : a);
+  const r = periodProfit({
+    txns: [
+      { symbol: 'B', account: '', side: 'buy', shares: 10, price: 50, currency: 'BRL', trade_date: '2025-03-01' },
+      { symbol: 'K', account: '', side: 'buy', shares: 1, price: 1000, currency: 'KRW', trade_date: '2025-03-01' },
+    ],
+    start: '2025-01-01', end: '2025-12-31', closes: new Map(), dividends: new Map(),
+    latest: new Map([['B', 80], ['K', 1100]]), toBase: toBaseNoBrl,
+  });
+  assert.equal(r.profit, 100);
+  assert.deepEqual(r.missing, ['B']);
+});

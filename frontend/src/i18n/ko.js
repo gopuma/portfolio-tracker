@@ -208,6 +208,7 @@ export const KO = {
   "Prices newer than the last stored close — markets are shut, but this session has not been saved yet.": "저장된 마지막 종가보다 새로운 가격입니다 — 장은 마감했지만 이 세션이 아직 저장되지 않았습니다.",
   "Not saved; the stored close stays the record.": "저장되지 않으며 저장된 종가가 기록으로 유지됩니다.",
   "Live quotes unavailable ({err}) — showing stored closes.": "실시간 시세를 가져올 수 없습니다({err}) — 저장된 종가를 표시합니다.",
+  "Not counted in the totals: {list}. There is no exchange rate to convert {ccys} into {base}.": "합계에서 제외됨: {list}. {ccys}을(를) {base}(으)로 환산할 환율이 없습니다.",
   "No holdings yet — register a ticker above.": "아직 보유 종목이 없습니다 — 위에서 종목을 등록하세요.",
   "Select all": "모두 선택",
   "Live while the holding's market is open (dotted underline), otherwise the last stored close": "해당 시장이 열려 있으면 실시간(점선 밑줄), 아니면 저장된 마지막 종가",
@@ -797,7 +798,7 @@ export const KO = {
   "on money invested": "투자금 대비",
   "Prices & FX": "가격·환율",
   "Dividends": "배당",
-  "No price for: {list}": "가격 없음: {list}",
+  "No price or exchange rate for: {list}": "가격 또는 환율 없음: {list}",
   // MarketHoursCard.jsx — broker cutoff
   "{broker} takes orders until {time}": "{broker} 주문 가능: {time}까지",
   "{broker} closed at {time}": "{broker} 주문 마감: {time}",

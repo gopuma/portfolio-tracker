@@ -127,11 +127,42 @@ test('USD cash converts to a JPY base (the reverse leg)', () => {
   assert.equal(holdings[0].market_value_base, 100 * 1300 / 8.5);
 });
 
-test('JPY cash is left at face when the JPY rate is missing', () => {
-  // No krwPerJpy: better to count the balance at face than to drop it from the totals.
-  const rows = [cashRow({ id: 1, amount: 10000, currency: 'JPY' })];
-  const { holdings } = computePortfolio(rows, 'KRW', { krwPerUsd: 1300 });
-  assert.equal(holdings[0].market_value_base, 10000);
+test('JPY cash is not valued when the JPY rate is missing, and is listed instead', () => {
+  // ¥10,000 counted as ₩10,000 would be wrong by the exchange rate: leave it out and say so.
+  const rows = [cashRow({ id: 1, amount: 10000, currency: 'JPY' }), cashRow({ id: 2, amount: 5000, currency: 'KRW' })];
+  const { holdings, totals } = computePortfolio(rows, 'KRW', { krwPerUsd: 1300 });
+  assert.equal(holdings[0].market_value_base, null);
+  assert.equal(totals.market_value, 5000);
+  assert.deepEqual(totals.unvalued, [{ symbol: 'CASH:JPY', account: '', currency: 'JPY' }]);
+});
+
+test('a missing USD/KRW rate leaves won holdings out of a dollar portfolio, not at face', () => {
+  // ₩10,000,000 must not turn into $10,000,000.
+  const rows = [
+    row({ id: 1, symbol: 'KR', currency: 'KRW', shares: 100, cost_price: 90_000, latest_close: 100_000 }),
+    row({ id: 2, symbol: 'US', shares: 10, cost_price: 100, latest_close: 120 }),
+  ];
+  const { totals } = computePortfolio(rows, 'USD', { krwPerUsd: null });
+  assert.equal(totals.market_value, 1200);
+  assert.equal(totals.cost_basis, 1000);
+  assert.equal(totals.gain, 200);
+  assert.deepEqual(totals.unvalued.map(u => u.symbol), ['KR']);
+});
+
+test('an unsupported currency (BRL) is not valued and is listed', () => {
+  const rows = [
+    row({ id: 1, symbol: 'TSMC34.SA', currency: 'BRL', shares: 100, cost_price: 294, latest_close: 300, close_1y: 200 }),
+    row({ id: 2, symbol: 'US', shares: 1, cost_price: 100, latest_close: 110, close_1y: 100 }),
+  ];
+  const { totals } = computePortfolio(rows, 'USD', FX);
+  assert.equal(totals.market_value, 110);
+  assert.ok(Math.abs(totals.return_1y - 0.1) < 1e-12); // the BRL lot is left out of window returns too
+  assert.deepEqual(totals.unvalued.map(u => u.currency), ['BRL']);
+});
+
+test('everything convertible: unvalued is empty', () => {
+  const { totals } = computePortfolio([cashRow({ id: 1, amount: 100, currency: 'USD' })], 'KRW', FX);
+  assert.deepEqual(totals.unvalued, []);
 });
 
 test('a bare number is still read as krwPerUsd (legacy callers)', () => {

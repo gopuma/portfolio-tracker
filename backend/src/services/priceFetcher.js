@@ -2,10 +2,8 @@
  * Pull historical OHLCV from Yahoo Finance and upsert into prices table.
  * Uses yahoo-finance2.
  */
-import YahooFinance from 'yahoo-finance2';
 import { query } from '../db.js';
-
-const yahooFinance = new YahooFinance({ suppressNotices: ['yahooSurvey'] });
+import { yahooFinance, yfOptions } from './yahooClient.js';
 
 // Spacing between Yahoo calls + retry policy for 429 throttling.
 const YF_CALL_DELAY_MS = Number(process.env.YF_CALL_DELAY_MS || 1200);
@@ -21,8 +19,8 @@ function isRateLimit(err) {
 async function chartWithRetry(symbol, opts) {
   for (let attempt = 0; ; attempt++) {
     try {
-      // validateResult:false — tolerate Yahoo payloads that don't match the lib's strict schema.
-      return await yahooFinance.chart(symbol, opts, { validateResult: false });
+      // yfOptions: tolerant of Yahoo's payloads, with a time limit (see yahooClient.js).
+      return await yahooFinance.chart(symbol, opts, yfOptions());
     } catch (err) {
       if (!isRateLimit(err) || attempt >= YF_MAX_RETRIES) throw err;
       const backoff = YF_CALL_DELAY_MS * Math.pow(2, attempt + 1);
@@ -39,8 +37,7 @@ async function chartWithRetry(symbol, opts) {
 export async function fetchQuoteMeta(symbol) {
   await sleep(YF_CALL_DELAY_MS);
   try {
-    // validateResult:false — tolerate Yahoo quote payloads that don't match the lib's strict schema.
-    const q = await yahooFinance.quote(symbol, {}, { validateResult: false });
+    const q = await yahooFinance.quote(symbol, {}, yfOptions());
     if (!q || (q.regularMarketPrice == null && q.shortName == null && q.longName == null)) return null;
     return {
       symbol: q.symbol || symbol,
@@ -49,6 +46,8 @@ export async function fetchQuoteMeta(symbol) {
       price: q.regularMarketPrice ?? null,
       quote_type: q.quoteType || null,
       exchange: q.fullExchangeName || q.exchange || null,
+      // When it last traded: tells a live listing from a stale one Yahoo still answers for.
+      time: q.regularMarketTime ?? null,
     };
   } catch {
     return null;
@@ -63,8 +62,8 @@ export async function fetchQuoteMeta(symbol) {
  */
 export async function searchSymbols(q, count = 8, opts = {}) {
   try {
-    // validateResult:false — Yahoo's search payload doesn't match the lib's strict schema (e.g. typeDisp casing).
-    const r = await yahooFinance.search(q, { quotesCount: count, newsCount: 0, ...opts }, { validateResult: false });
+    // yfOptions: Yahoo's search payload doesn't match the lib's strict schema (e.g. typeDisp casing).
+    const r = await yahooFinance.search(q, { quotesCount: count, newsCount: 0, ...opts }, yfOptions());
     return (r?.quotes || [])
       .filter(x => x.symbol && ['EQUITY', 'ETF', 'MUTUALFUND', 'INDEX'].includes(x.quoteType))
       .map(x => ({
@@ -88,7 +87,7 @@ export async function searchSymbols(q, count = 8, opts = {}) {
 export async function fetchQuotes(symbols) {
   if (!symbols || symbols.length === 0) return {};
   try {
-    const res = await yahooFinance.quote(symbols, {}, { validateResult: false });
+    const res = await yahooFinance.quote(symbols, {}, yfOptions());
     const arr = Array.isArray(res) ? res : [res];
     const out = {};
     for (const q of arr) {

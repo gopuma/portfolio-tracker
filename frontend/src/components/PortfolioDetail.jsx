@@ -33,8 +33,9 @@ const CASH_CURRENCIES = ['USD', 'KRW', 'JPY'];
 // Convert a native-currency amount into the portfolio base currency (mirrors the
 // backend's convert()) so KRW holdings (e.g. the KRX gold spot) read in dollars.
 // Pivots through KRW, so `rates` needs krwPerUsd, plus krwPerJpy for anything in yen.
-// An unsupported currency or a missing rate returns the amount unconverted, matching
-// the backend rather than silently zeroing the position.
+// An unsupported currency or a missing rate returns null (not valued), matching the
+// backend: the holding is left out of the totals and listed in a warning, instead of
+// adding ₩10,000,000 to a dollar total as $10,000,000.
 function toBase(amount, currency, base, rates) {
   if (amount == null) return null;
   if (currency === base) return amount;
@@ -52,8 +53,7 @@ function toBase(amount, currency, base, rates) {
     if (ccy === 'JPY') return krwPerJpy ? krw / krwPerJpy : null;
     return null;
   };
-  const out = fromKrw(toKrw(amount, currency), base);
-  return out == null ? amount : out;
+  return fromKrw(toKrw(amount, currency), base);
 }
 // Local 'YYYY-MM-DD' for today, the default trade date.
 const today = () => {
@@ -174,6 +174,8 @@ export default function PortfolioDetail() {
       is_ahead: Number(px) !== Number(h.latest_close),
     };
   });
+  // Priced in their own currency but with no rate into the base one: left out of the totals.
+  const unvalued = holdings.filter(h => h.market_value != null && h.market_value_base == null);
   const anyLive = holdings.some(h => h.is_live);
   const anyAhead = holdings.some(h => h.is_ahead);
   const overlaid = holdings.some((h, i) => h !== data.holdings[i]);
@@ -352,6 +354,16 @@ export default function PortfolioDetail() {
             </>
           )}
           {liveErr && <span style={{ color: 'var(--red)' }}>{t('Live quotes unavailable ({err}) — showing stored closes.', { err: liveErr })}</span>}
+        </div>
+      )}
+
+      {unvalued.length > 0 && (
+        <div className="error" style={{ fontSize: 13, marginBottom: 12 }}>
+          {t('Not counted in the totals: {list}. There is no exchange rate to convert {ccys} into {base}.', {
+            list: unvalued.map(h => h.symbol).join(', '),
+            ccys: [...new Set(unvalued.map(h => h.currency))].join(', '),
+            base: ccy,
+          })}
         </div>
       )}
 
@@ -633,7 +645,7 @@ function YtdProfitCard({ p, ccy, label = 'YTD Profit', reviewTo, year, krw }) {
         <>
           <div><span className={cls(p.return)} style={{ fontSize: 13, fontWeight: 600 }}>{fmtPct(p.return)}</span> {t('on money invested')}</div>
           <div>{t('Prices & FX')} {fmtMoney(p.price_and_fx, ccy)} · {t('Dividends')} {fmtMoney(p.dividends, ccy)}</div>
-          {p.missing?.length > 0 && <div style={{ color: 'var(--amber)' }}>{t('No price for: {list}', { list: p.missing.join(', ') })}</div>}
+          {p.missing?.length > 0 && <div style={{ color: 'var(--amber)' }}>{t('No price or exchange rate for: {list}', { list: p.missing.join(', ') })}</div>}
           {reviewTo && <div style={{ marginTop: 6 }}><Link to={reviewTo}>{t('Read the {year} review →', { year })}</Link></div>}
         </>
       }

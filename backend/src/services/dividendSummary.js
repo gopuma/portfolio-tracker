@@ -29,7 +29,8 @@ export const yearBefore = d => `${Number(d.slice(0, 4)) - 1}${d.slice(4)}`;
  *             display_name, is_cash, market_value_base, cost_basis_base} (today's FX)
  *   dividends Map symbol → [{d, v}] per-share dividends by ex-date, ascending
  *   latest    Map symbol → latest close
- *   toBase    (amount, currency, date | null) → base currency; null date = today's rate
+ *   toBase    (amount, currency, date | null) → base currency; null date = today's rate;
+ *             null when there is no rate (left out of the income figures)
  *   today     'YYYY-MM-DD'
  */
 export function dividendSummary({ txns, holdings, dividends, latest, toBase, today, taxRate = dividendTaxRate }) {
@@ -55,9 +56,9 @@ export function dividendSummary({ txns, holdings, dividends, latest, toBase, tod
     const recent = (dividends.get(symbol) || []).filter(x => x.d > windowStart && x.d <= today);
     const ttm = recent.reduce((a, x) => a + x.v, 0);
     const avgCost = shares > 0 ? costNative / shares : null;
-    const income = mine.reduce((a, h) => a + toBase(Number(h.shares) * ttm, h.currency, null), 0);
+    const income = mine.reduce((a, h) => a + (toBase(Number(h.shares) * ttm, h.currency, null) ?? 0), 0);
     const incomeAfterTax = mine.reduce(
-      (a, h) => a + toBase(Number(h.shares) * ttm, h.currency, null) * (1 - taxRate(h.currency, h.account)), 0);
+      (a, h) => a + (toBase(Number(h.shares) * ttm, h.currency, null) ?? 0) * (1 - taxRate(h.currency, h.account)), 0);
     const r = totalReturn(trades.filter(t => t.symbol === symbol));
 
     return {
@@ -158,8 +159,9 @@ export async function loadDividendSummary(portfolioId, base, rates, holdings, { 
     return asOf(fx.get(ccy === 'USD' ? 'KRW=X' : ccy === 'JPY' ? 'JPYKRW=X' : ''), date) ?? live;
   };
   const toBase = (amount, ccy, date) => {
+    if (ccy === base) return amount;
     const a = krwPer(ccy, date), b = krwPer(base, date);
-    return a && b ? (amount * a) / b : amount; // unsupported currency: at face, as elsewhere
+    return a && b ? (amount * a) / b : null; // no rate, or an unsupported currency: not valued
   };
   return dividendSummary({
     txns,
