@@ -86,7 +86,6 @@ export default function AddTicker({ market, onAdded }) {
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
       <div style={{ position: 'relative', width: 280 }}>
         <input
-          autoFocus
           value={query}
           onChange={e => { setQuery(e.target.value); setOk(null); }}
           onFocus={() => results.length && setShowResults(true)}

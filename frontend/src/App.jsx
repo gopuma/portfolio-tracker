@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Navigate, NavLink, Route, Routes } from 'react-router';
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigationType } from 'react-router';
 import PortfolioOverview from './components/PortfolioOverview.jsx';
 import InstrumentDetail from './components/InstrumentDetail.jsx';
 import PortfolioList from './components/PortfolioList.jsx';
@@ -11,8 +11,21 @@ import Research from './components/Research.jsx';
 import StressTest from './components/StressTest.jsx';
 import StrategyLab from './components/StrategyLab.jsx';
 import Projection from './components/Projection.jsx';
+import Spending from './components/Spending.jsx';
 import { t, LanguageToggle } from './i18n.jsx';
 import { ThemeToggle } from './theme.jsx';
+
+/**
+ * Open every page at its top. The router keeps the window's scroll position across pages, so
+ * a page reached from a link would otherwise open wherever the last one was scrolled to. Back
+ * and Forward (POP) are left to the browser.
+ */
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  const how = useNavigationType();
+  useEffect(() => { if (how !== 'POP') window.scrollTo(0, 0); }, [pathname, how]);
+  return null;
+}
 
 export default function App() {
   const linkClass = ({ isActive }) => (isActive ? 'active' : '');
@@ -46,6 +59,9 @@ export default function App() {
             <NavLink to="/financial-independence" className={linkClass}>
               {t('Retirement Simulator')}
             </NavLink>
+            <NavLink to="/spending" className={linkClass}>
+              {t('Spending')}
+            </NavLink>
             <NavLink to="/research" className={linkClass}>
               {t('Research')}
             </NavLink>
@@ -61,6 +77,7 @@ export default function App() {
         </div>
       </header>
 
+      <ScrollToTop />
       <Routes>
         <Route path="/" element={<PortfolioOverview />} />
         <Route path="/instruments/:symbol" element={<InstrumentDetail />} />
@@ -73,6 +90,7 @@ export default function App() {
         {/* The page's old addresses, kept so bookmarks still work. */}
         <Route path="/retirement" element={<Navigate to="/financial-independence" replace />} />
         <Route path="/projection" element={<Navigate to="/financial-independence" replace />} />
+        <Route path="/spending" element={<Spending />} />
         <Route path="/research" element={<Research />} />
         <Route path="/predictions" element={<PredictionsPage />} />
         <Route path="/audit" element={<AuditPage />} />

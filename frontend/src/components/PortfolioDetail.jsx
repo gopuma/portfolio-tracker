@@ -983,7 +983,7 @@ function AddCashForm({ portfolioId, onAdded, embedded, accounts = [] }) {
           </select>
         </Labeled>
         <Labeled label="Amount">
-          <input autoFocus type="number" min={0} step="any" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0" disabled={busy} style={{ ...field, width: 140 }} />
+          <input autoFocus={!embedded} type="number" min={0} step="any" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0" disabled={busy} style={{ ...field, width: 140 }} />
         </Labeled>
         <Labeled label="Account (optional)">
           <AccountInput value={account} onChange={setAccount} accounts={accounts} disabled={busy} />

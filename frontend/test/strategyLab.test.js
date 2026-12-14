@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { KR_TAX, buildMarket, mixPath, ymAdd, monthDiff, windowsMonths, runPlan, windows, summarize, regimes, irr, sampleDays, growthStats } from '../src/strategyLab.js';
+import { KR_TAX, CPI_SERIES, cpiDaily, buildMarket, mixPath, ymAdd, monthDiff, windowsMonths, runPlan, windows, summarize, regimes, irr, sampleDays, growthStats } from '../src/strategyLab.js';
 
 const funds = { 1: { fee: 0 }, 2: { fee: 0 }, 3: { fee: 0 } };
 // Business-ish days: one row per calendar day keeps the arithmetic easy to check.
@@ -191,4 +191,43 @@ test('no tax and no fee leave the result unchanged', () => {
   const r = runPlan(m, 0, m.n - 1, o), z = runPlan(m, 0, m.n - 1, { ...o, fee: 0, tax: null });
   close(r.final, z.final, 1e-9);
   assert.equal(z.taxPaid + z.taxAtEnd + z.feesPaid, 0);
+});
+
+test('CPI per day: steady between months, the past year\'s pace after the last one', () => {
+  const rows = [['2020-01-01', 100], ['2020-02-01', 110]];
+  const c = cpiDaily(['2019-12-15', '2020-01-01', '2020-01-16T12:00:00Z'.slice(0, 10), '2020-02-01', '2020-03-02'], rows);
+  assert.equal(c[0], 100); // before the first month: held
+  assert.equal(c[1], 100);
+  assert.ok(c[2] > 100 && c[2] < 110);
+  assert.equal(c[3], 110);
+  assert.ok(c[4] > 110); // after the last month: carries on rising
+  assert.equal(cpiDaily(['2020-01-01'], []), null);
+  assert.equal(CPI_SERIES, 'FRED:CPIAUCSL');
+});
+
+test('baseline: money paid in grows with prices plus the real rate; the plan is untouched', () => {
+  // Flat prices and a flat index over one year (366 days): the baseline grows by 3% alone.
+  const m = buildMarket(days('2021-01-01', Array(366).fill(100)), [['2020-12-31', 0]], { div: 0, funds }, [['2020-01-01', 100], ['2022-01-01', 100]]);
+  const r = runPlan(m, 0, m.n - 1, { L: 1, w: 1, period: 'none', initial: 1000, amount: 0, real: 0.03, path: true });
+  assert.ok(Math.abs(r.baseFinal - 1000 * 1.03) < 1e-6);
+  assert.ok(Math.abs(r.final - 1000) < 1e-9);
+  assert.equal(r.points[0].base, 1000);
+  // Prices up 10% over the year: the baseline keeps up with them, plus 3%.
+  const m2 = buildMarket(days('2021-01-01', Array(366).fill(100)), [['2020-12-31', 0]], { div: 0, funds }, [['2021-01-01', 100], ['2022-01-01', 110]]);
+  const r2 = runPlan(m2, 0, m2.n - 1, { L: 1, w: 1, period: 'none', initial: 1000, amount: 0, real: 0.03 });
+  assert.ok(Math.abs(r2.baseFinal - 1000 * 1.10 * 1.03) < 1e-6);
+  // Without `real`, no baseline.
+  assert.equal(runPlan(m, 0, m.n - 1, { L: 1, w: 1, period: 'none', initial: 1000, amount: 0 }).baseFinal, null);
+});
+
+test('summarize: how often a plan ended below its baseline, and the median baseline', () => {
+  const s = summarize([
+    { multiple: 1.5, final: 150, paid: 100, baseFinal: 120, maxDD: 0, irr: 0 },
+    { multiple: 1.1, final: 110, paid: 100, baseFinal: 125, maxDD: 0, irr: 0 },
+    { multiple: 0.9, final: 90, paid: 100, baseFinal: 130, maxDD: 0, irr: 0 },
+  ]);
+  assert.ok(Math.abs(s.belowBaseShare - 2 / 3) < 1e-12);
+  assert.ok(Math.abs(s.medianBaseX - 1.25) < 1e-12);
+  // Run without a baseline: nothing to say.
+  assert.equal(summarize([{ multiple: 1, maxDD: 0, irr: 0 }]).belowBaseShare, null);
 });

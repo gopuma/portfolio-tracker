@@ -32,13 +32,44 @@ export const INDEXES = {
   },
 };
 export const RATE_SERIES = 'FRED:DTB3';
+export const CPI_SERIES = 'FRED:CPIAUCSL'; // US consumer prices, monthly, for the real-return baseline
+// The baseline a plan is measured against: every sum paid in, growing with US consumer
+// prices plus this real rate a year, like money in an inflation-protected bond.
+export const REAL_RATE = 0.03;
+
+/**
+ * US consumer prices on every market day, from FRED's monthly index (each value dated the
+ * 1st of its month): between two months the level moves at a steady rate, and past the
+ * latest published month it carries on at the average monthly rate of the past year (FRED
+ * publishes a month or so late). Before the first month it holds the first value.
+ */
+export function cpiDaily(dates, cpiRows) {
+  const n = dates.length, out = new Float64Array(n);
+  const rows = (cpiRows || []).filter(r => r[1] > 0);
+  if (!rows.length) return null;
+  const ts = rows.map(r => Date.parse(r[0])), lv = rows.map(r => r[1]);
+  const last = rows.length - 1;
+  const back = Math.max(0, last - 12);
+  // Average growth per day over the last 12 published months, for the months after them.
+  const tailRate = last > back ? Math.log(lv[last] / lv[back]) / ((ts[last] - ts[back]) / DAY_MS) : 0;
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const t = Date.parse(dates[i]);
+    while (j < last && ts[j + 1] <= t) j++;
+    if (t <= ts[0]) out[i] = lv[0];
+    else if (j >= last) out[i] = lv[last] * Math.exp(tailRate * (t - ts[last]) / DAY_MS);
+    else out[i] = lv[j] * (lv[j + 1] / lv[j]) ** ((t - ts[j]) / (ts[j + 1] - ts[j]));
+  }
+  return out;
+}
 
 /**
  * Daily market for one index: dates, index level, the day's T-bill return, the simulated
- * value of a 1×, 2× and 3× fund (each starting at 1), and which days open a month.
+ * value of a 1×, 2× and 3× fund (each starting at 1), which days open a month, and (given
+ * `cpiRows`) US consumer prices per day (`cpi`, else null).
  * `series` maps a name to [[date, value], …]; `rates` is the T-bill rate in % a year.
  */
-export function buildMarket(indexRows, rateRows, { div, funds }) {
+export function buildMarket(indexRows, rateRows, { div, funds }, cpiRows = null) {
   const firstRate = rateRows[0]?.[0] ?? '9999';
   const rows = indexRows.filter(r => r[1] > 0 && r[0] >= firstRate);
   const n = rows.length;
@@ -62,7 +93,24 @@ export function buildMarket(indexRows, rateRows, { div, funds }) {
       nav[L][i] = Math.max(nav[L][i - 1] * g, 1e-12); // a fund can lose almost everything, never go below zero
     }
   }
-  return { d, idx, cashR, nav, monthStart, n };
+  return { d, idx, cashR, nav, monthStart, n, cpi: cpiRows ? cpiDaily(d, cpiRows) : null };
+}
+
+/**
+ * The baseline's growth on each market day (US prices plus `real` a year), worked out once
+ * per market and rate: the every-start-month sections run thousands of plans over the same days.
+ */
+function baseGrowth(m, real) {
+  m.baseGrowthCache ||= new Map();
+  let g = m.baseGrowthCache.get(real);
+  if (!g) {
+    g = new Float64Array(m.n).fill(1);
+    for (let i = 1; i < m.n; i++) {
+      g[i] = (m.cpi[i] / m.cpi[i - 1]) * (1 + real) ** ((Date.parse(m.d[i]) - Date.parse(m.d[i - 1])) / (365 * DAY_MS));
+    }
+    m.baseGrowthCache.set(real, g);
+  }
+  return g;
 }
 
 const periodKey = (date, period) => {
@@ -95,6 +143,10 @@ export const KR_TAX = { rate: 0.22, allowanceKrw: 2_500_000 };
  *   - `tax`: { rate, allowance } on realized gains per calendar year (see KR_TAX), worked
  *     out at the fund's average cost. A year's tax is paid on the first trading day of the
  *     next May, from cash, selling some of the fund if the cash runs short.
+ *   - `real`: a real (after-inflation) yearly rate, e.g. 0.03, for a baseline to measure the
+ *     plan against: every sum paid in, growing with US consumer prices plus that rate, like
+ *     money in an inflation-protected bond. Needs the market's `cpi`; the baseline is in
+ *     each path point (`base`) and in `baseFinal`, and leaves the plan itself untouched.
  * `final` is what you'd keep after selling everything on day `b`: less the commission on
  * that sale, the tax on that year's gains, and any tax still owed for the year before.
  * With neither cost it is simply the holdings' value.
@@ -105,8 +157,11 @@ export const KR_TAX = { rate: 0.22, allowanceKrw: 2_500_000 };
  * was invested. `taxPaid` is the tax paid during the plan, `taxAtEnd` the tax due when
  * everything is sold at the end; `feesPaid` includes the commission on that last sale.
  */
-export function runPlan(m, a, b, { L, w, period, amount = 1, initial = 0, path = false, fee = 0, tax = null }) {
+export function runPlan(m, a, b, { L, w, period, amount = 1, initial = 0, path = false, fee = 0, tax = null, real = null }) {
   const nav = m.nav[L];
+  const withBase = real != null && !!m.cpi;
+  const bg = withBase ? baseGrowth(m, real) : null;
+  let base = 0; // the baseline: what's been paid in, grown with prices plus `real`
   let h = 0, c = 0, paid = 0, peak = 0, maxDD = 0, worst = Infinity, k = 0;
   let basis = 0, yearGain = 0, owed = 0, taxPaid = 0, feesPaid = 0;
   let lastKey = periodKey(m.d[a], period);
@@ -124,7 +179,10 @@ export function runPlan(m, a, b, { L, w, period, amount = 1, initial = 0, path =
   };
   const taxOn = gain => (tax ? Math.max(0, gain - tax.allowance) * tax.rate : 0);
   for (let i = a; i <= b; i++) {
-    if (i > a) { h *= nav[i] / nav[i - 1]; c *= 1 + m.cashR[i]; }
+    if (i > a) {
+      h *= nav[i] / nav[i - 1]; c *= 1 + m.cashR[i];
+      if (bg) base *= bg[i];
+    }
     if (m.monthStart[i] || i === a) {
       if (i > a) {
         k++;
@@ -140,7 +198,7 @@ export function runPlan(m, a, b, { L, w, period, amount = 1, initial = 0, path =
         }
       }
       const put = i === a ? (initial > 0 ? initial : amount) : amount;
-      if (put > 0) { buy(w * put); c += (1 - w) * put; paid += put; flows.push([k, put]); }
+      if (put > 0) { buy(w * put); c += (1 - w) * put; paid += put; base += put; flows.push([k, put]); }
       const key = periodKey(m.d[i], period);
       if (key && key !== lastKey && i > a) {
         lastKey = key;
@@ -154,7 +212,7 @@ export function runPlan(m, a, b, { L, w, period, amount = 1, initial = 0, path =
     const tot = h + c;
     if (tot > peak) peak = tot; else if (peak > 0) maxDD = Math.min(maxDD, tot / peak - 1);
     if (paid > 0) worst = Math.min(worst, tot / paid);
-    if (points && (path === 'daily' || (i - a) % 5 === 0 || i === b || m.monthStart[i])) points.push({ i, fund: h, cash: c, paid });
+    if (points && (path === 'daily' || (i - a) % 5 === 0 || i === b || m.monthStart[i])) points.push({ i, fund: h, cash: c, paid, base: withBase ? base : null });
   }
   // Sell everything on the last day: the commission, this year's tax, and anything still owed.
   const cashOut = c + sell(h);
@@ -163,6 +221,7 @@ export function runPlan(m, a, b, { L, w, period, amount = 1, initial = 0, path =
   return {
     paid, final, multiple: paid > 0 ? final / paid : null, irr: paid > 0 ? irrFlows(flows, monthsBetween(m.d[a], m.d[b]), final) : null,
     maxDD, worstVsPaid: paid > 0 ? worst : null, points, trades, taxPaid, taxAtEnd, feesPaid,
+    baseFinal: withBase ? base : null,
   };
 }
 
@@ -251,7 +310,12 @@ export function windows(m, years) {
 
 const quantile = (xs, p) => { const s = [...xs].sort((x, y) => x - y); return s.length ? s[Math.floor(p * (s.length - 1))] : null; };
 
-/** Typical, bad-case (10th percentile) and worst outcome, and how often money was lost. */
+/**
+ * Typical, bad-case (10th percentile) and worst outcome, how often money was lost, and (for
+ * results run with a baseline, runPlan's `real`) how often the plan ended below it
+ * (`belowBaseShare`, null without one) and the median baseline at the end, as a multiple
+ * of the money paid in (`medianBaseX`).
+ */
 export function summarize(results) {
   const mult = results.map(r => r.multiple), dd = results.map(r => r.maxDD);
   return {
@@ -263,6 +327,16 @@ export function summarize(results) {
     medianIrr: quantile(results.map(r => r.irr), 0.5),
     medianDD: quantile(dd, 0.5),
     worstDD: dd.length ? Math.min(...dd) : null,
+    ...baseSummary(results),
+  };
+}
+
+function baseSummary(results) {
+  const withBase = results.filter(r => r.baseFinal != null && r.paid > 0);
+  if (!withBase.length) return { belowBaseShare: null, medianBaseX: null };
+  return {
+    belowBaseShare: withBase.filter(r => r.final < r.baseFinal).length / withBase.length,
+    medianBaseX: quantile(withBase.map(r => r.baseFinal / r.paid), 0.5),
   };
 }
 

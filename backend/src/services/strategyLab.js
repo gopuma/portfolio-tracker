@@ -13,8 +13,10 @@ import { query } from '../db.js';
 // funds for the since-launch comparison (adjusted close: dividends folded in).
 export const LAB_INDEXES = ['^NDX', '^SOX', '^GSPC'];
 export const LAB_RATE = 'FRED:DTB3';
+// US consumer prices (monthly index), for the plan's inflation + real-return baseline.
+export const LAB_CPI = 'FRED:CPIAUCSL';
 export const LAB_FUNDS = ['QQQ', 'QLD', 'TQQQ', 'SOXX', 'USD', 'SOXL', 'SPY', 'SSO', 'UPRO'];
-export const LAB_SERIES = [...LAB_INDEXES, LAB_RATE, ...LAB_FUNDS];
+export const LAB_SERIES = [...LAB_INDEXES, LAB_RATE, LAB_CPI, ...LAB_FUNDS];
 
 /**
  * { through, series: { [name]: [[date, value], …] }, usdkrw }, oldest first. `usdkrw` is the
