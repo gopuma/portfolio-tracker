@@ -52,6 +52,15 @@ function daysQuery(days) {
 }
 
 export const api = {
+  spending:     (year)                   => get(`/spending?year=${encodeURIComponent(year)}`),
+  importSpending: (body)                 => postJson(`/spending/import`, body),
+  updateSpending: (id, body)             => patchJson(`/spending/${encodeURIComponent(id)}`, body),
+  addFixedCost:   (body)                 => postJson(`/spending/fixed`, body),
+  updateFixedCost: (id, body)            => patchJson(`/spending/fixed/${encodeURIComponent(id)}`, body),
+  deleteFixedCost: (id)                  => del(`/spending/fixed/${encodeURIComponent(id)}`),
+  addSubsidy:     (body)                 => postJson(`/spending/subsidy`, body),
+  updateSubsidy:  (id, body)             => patchJson(`/spending/subsidy/${encodeURIComponent(id)}`, body),
+  deleteSubsidy:  (id)                   => del(`/spending/subsidy/${encodeURIComponent(id)}`),
   portfolio:    ()                       => get(`/portfolio`),
   instruments:  ()                       => get(`/instruments`),
   addInstrument: (body)                  => postJson(`/instruments`, body),

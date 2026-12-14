@@ -11,6 +11,7 @@ import Research from './components/Research.jsx';
 import StressTest from './components/StressTest.jsx';
 import StrategyLab from './components/StrategyLab.jsx';
 import Projection from './components/Projection.jsx';
+import Spending from './components/Spending.jsx';
 import { t, LanguageToggle } from './i18n.jsx';
 import { ThemeToggle } from './theme.jsx';
 
@@ -46,6 +47,9 @@ export default function App() {
             <NavLink to="/financial-independence" className={linkClass}>
               {t('Retirement Simulator')}
             </NavLink>
+            <NavLink to="/spending" className={linkClass}>
+              {t('Spending')}
+            </NavLink>
             <NavLink to="/research" className={linkClass}>
               {t('Research')}
             </NavLink>
@@ -73,6 +77,7 @@ export default function App() {
         {/* The page's old addresses, kept so bookmarks still work. */}
         <Route path="/retirement" element={<Navigate to="/financial-independence" replace />} />
         <Route path="/projection" element={<Navigate to="/financial-independence" replace />} />
+        <Route path="/spending" element={<Spending />} />
         <Route path="/research" element={<Research />} />
         <Route path="/predictions" element={<PredictionsPage />} />
         <Route path="/audit" element={<AuditPage />} />
