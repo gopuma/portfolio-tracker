@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Navigate, NavLink, Route, Routes } from 'react-router';
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigationType } from 'react-router';
 import PortfolioOverview from './components/PortfolioOverview.jsx';
 import InstrumentDetail from './components/InstrumentDetail.jsx';
 import PortfolioList from './components/PortfolioList.jsx';
@@ -14,6 +14,18 @@ import Projection from './components/Projection.jsx';
 import Spending from './components/Spending.jsx';
 import { t, LanguageToggle } from './i18n.jsx';
 import { ThemeToggle } from './theme.jsx';
+
+/**
+ * Open every page at its top. The router keeps the window's scroll position across pages, so
+ * a page reached from a link would otherwise open wherever the last one was scrolled to. Back
+ * and Forward (POP) are left to the browser.
+ */
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  const how = useNavigationType();
+  useEffect(() => { if (how !== 'POP') window.scrollTo(0, 0); }, [pathname, how]);
+  return null;
+}
 
 export default function App() {
   const linkClass = ({ isActive }) => (isActive ? 'active' : '');
@@ -65,6 +77,7 @@ export default function App() {
         </div>
       </header>
 
+      <ScrollToTop />
       <Routes>
         <Route path="/" element={<PortfolioOverview />} />
         <Route path="/instruments/:symbol" element={<InstrumentDetail />} />
