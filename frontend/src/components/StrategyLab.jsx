@@ -6,9 +6,10 @@ import {
 import { api } from '../api.js';
 import { t, isKo } from '../i18n.jsx';
 import {
-  INDEXES, RATE_SERIES, KR_TAX, buildMarket, mixPath, runPlan, windowsMonths, ymAdd, monthDiff, summarize, regimes, sampleDays, growthStats,
+  INDEXES, RATE_SERIES, CPI_SERIES, REAL_RATE, KR_TAX, buildMarket, mixPath, runPlan, windowsMonths, ymAdd, monthDiff, summarize, regimes, sampleDays, growthStats,
 } from '../strategyLab.js';
 import PlanMood from './PlanMood.jsx'; // "How it felt along the way" under the plan chart
+import ResizableHeight from './ResizableHeight.jsx'; // drag a chart taller, up to 2×
 
 /**
  * Strategy Lab: what saving monthly into a leveraged index fund would have done, keeping
@@ -18,7 +19,7 @@ import PlanMood from './PlanMood.jsx'; // "How it felt along the way" under the 
  */
 
 const SETTINGS_KEY = 'strategyLab';
-const DEFAULTS = { index: 'ndx', L: 3, share: 50, period: 'Q', initial: 0, amount: 1000, ccy: 'USD', start: '2000-01', end: 'today', tax: true, fee: 0.25 };
+const DEFAULTS = { index: 'ndx', L: 3, share: 50, period: 'Q', initial: 0, amount: 1000, ccy: 'USD', start: '2000-01', end: 'today', tax: true, fee: 0.25, idxScale: 'log' };
 const YM = /^\d{4}-(0[1-9]|1[0-2])$/;
 /**
  * Saved settings, each checked and replaced by its default when it isn't valid: older
@@ -44,6 +45,7 @@ function cleanSettings(raw) {
     start, end,
     tax: typeof v.tax === 'boolean' ? v.tax : DEFAULTS.tax,
     fee: FEES.includes(v.fee) ? v.fee : DEFAULTS.fee,
+    idxScale: v.idxScale === 'nominal' || v.idxScale === 'log' ? v.idxScale : DEFAULTS.idxScale,
   };
 }
 function readSettings() {
@@ -183,7 +185,7 @@ function StrategyLabPage() {
 
   const ix = INDEXES[s.index] || INDEXES.ndx;
   const market = useMemo(() => (hist?.series?.[ix.symbol] && hist.series[RATE_SERIES]
-    ? buildMarket(hist.series[ix.symbol], hist.series[RATE_SERIES], ix) : null), [hist, ix]);
+    ? buildMarket(hist.series[ix.symbol], hist.series[RATE_SERIES], ix, hist.series[CPI_SERIES] || null) : null), [hist, ix]);
   const segs = useMemo(() => (market ? regimes(market.idx) : []), [market]);
   const range = useMemo(() => (market ? resolveRange(market, s) : null), [market, s.start, s.end]); // eslint-disable-line react-hooks/exhaustive-deps
   const wins = useMemo(() => (market ? windowsMonths(market, range.months) : []), [market, range?.months]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -214,7 +216,7 @@ function StrategyLabPage() {
       <div className="lab-fresh">{t('History through {date}. Updated every morning at 06:30 KST, or with Run under Backfill prices on the Overview.', { date: hist.through || '–' })}</div>
 
       <MarketPanel key={`${s.index}|${win[0]}|${win[1]}`} market={market} segs={segs} ix={ix} s={s} win={win} range={range}
-        onRange={(start, end) => set({ start, end: end >= range.last ? 'today' : end })} />
+        onRange={(start, end) => set({ start, end: end >= range.last ? 'today' : end })} onScale={v => set({ idxScale: v })} />
       {empty ? (
         <div className="panel"><div className="loading">{t('Enter an initial or a monthly investment to see the plan.')}</div></div>
       ) : (
@@ -376,7 +378,8 @@ function AmountInput({ value, onChange, label }) {
 }
 
 // ---- 1. how each fund earns and loses as the market turns ---------------------------------
-function MarketPanel({ market, segs, ix, s, win, range, onRange }) {
+function MarketPanel({ market, segs, ix, s, win, range, onRange, onScale }) {
+  const log = s.idxScale !== 'nominal'; // the scale of Growth of 1 and the index bar
   const chosen = s.L, w = s.share / 100;
   const m = market;
   const [ra, rb] = win; // the date range, as day indices
@@ -460,7 +463,16 @@ function MarketPanel({ market, segs, ix, s, win, range, onRange }) {
       </div>
 
       <p className="lab-note">{t('The orange line and bars are your mix: 1 invested once in the chosen fund and cash, reset to your split at each rebalance. It follows the leverage, fund share and rebalance settings. This section covers your date range; the amounts only apply to the plan sections below.')} {t('It is before tax and trading fees; the funds\' yearly fees are included.')}</p>
-      <h3 className="lab-sub">{seg ? t('Growth of 1 during {span}', { span: rows[view].label }) : t('Growth of 1 from {from} to {to} (log scale)', { from: ym(m.d[ra]), to: ym(m.d[rb]) })}</h3>
+      {/* One scale switch for the Growth of 1 chart and the index bar under it. */}
+      <div className="lab-scale-row">
+        <span>{t('Scale')}</span>
+        <Seg value={log ? 'log' : 'nominal'} onChange={onScale}
+          options={[['log', t('Log scale'), t('Equal percentage moves look the same size, so early years stay readable')],
+            ['nominal', t('Nominal scale'), t('Values as they are, evenly spaced: recent years dominate')]]} />
+      </div>
+      <h3 className="lab-sub">{seg ? t('Growth of 1 during {span}', { span: rows[view].label })
+        : log ? t('Growth of 1 from {from} to {to} (log scale)', { from: ym(m.d[ra]), to: ym(m.d[rb]) })
+          : t('Growth of 1 from {from} to {to} (nominal scale)', { from: ym(m.d[ra]), to: ym(m.d[rb]) })}</h3>
       <Legend items={[[1, `1× ${ix.funds[1].ticker}`], [2, `2× ${ix.funds[2].ticker}`], [3, `3× ${ix.funds[3].ticker}`], ['var(--lab-mix)', mixName]]} />
       <div style={{ width: '100%', height: 340 }}>
         <ResponsiveContainer>
@@ -470,7 +482,7 @@ function MarketPanel({ market, segs, ix, s, win, range, onRange }) {
               <ReferenceArea key={g.a} x1={m.d[Math.max(g.a, a)]} x2={m.d[Math.min(g.b, b)]} fill="var(--red)" fillOpacity={0.1} stroke="none" ifOverflow="hidden" />
             ))}
             <XAxis dataKey="d" stroke="var(--text-dim)" fontSize={11} minTickGap={48} tickFormatter={d => (b - a > 750 ? d.slice(0, 4) : d.slice(0, 7))} />
-            <YAxis scale="log" domain={['auto', 'auto']} allowDataOverflow stroke="var(--text-dim)" fontSize={11} width={56} tickFormatter={fmtX} />
+            <YAxis key={log ? 'log' : 'nominal'} scale={log ? 'log' : 'linear'} domain={log ? ['auto', 'auto'] : [0, 'auto']} allowDataOverflow stroke="var(--text-dim)" fontSize={11} width={56} tickFormatter={fmtX} />
             <ReferenceLine y={1} stroke="var(--text-dim)" strokeDasharray="2 4" />
             <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)' }} itemSorter={byValue}
               formatter={(v, k) => [`${fmtX(v)} (${fmtPct(v - 1)})`, k === 'mix' ? mixName : `${k}× ${ix.funds[k].ticker}`]} />
@@ -479,12 +491,12 @@ function MarketPanel({ market, segs, ix, s, win, range, onRange }) {
           </LineChart>
         </ResponsiveContainer>
       </div>
-      <RangeBar market={m} ix={ix} range={range} onRange={onRange} />
+      <RangeBar market={m} ix={ix} range={range} onRange={onRange} log={log} />
 
       <h3 className="lab-sub">{t('Each bull and bear market in your date range: what 1 became')}</h3>
       <p className="lab-note">{t('Bars grow right for a gain and left for a loss, on a log scale: one step is ×10. Bear-market rows are red; "…" marks a phase cut short by your dates.')}</p>
       <div className="lab-phases">
-        <div style={{ width: '100%', height: rows.length * 52 + 40 }}>
+        <ResizableHeight id="phases" base={rows.length * 52 + 40}>{() => (
           <ResponsiveContainer>
             <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 70, bottom: 4, left: 4 }} barCategoryGap={6}
               onClick={e => { if (e?.activeTooltipIndex != null) setView(Number(e.activeTooltipIndex)); }}>
@@ -506,7 +518,7 @@ function MarketPanel({ market, segs, ix, s, win, range, onRange }) {
               </Bar>
             </BarChart>
           </ResponsiveContainer>
-        </div>
+        )}</ResizableHeight>
       </div>
     </div>
   );
@@ -520,7 +532,7 @@ function MarketPanel({ market, segs, ix, s, win, range, onRange }) {
 // The index each choice follows, by its proper name (the buttons say "Semiconductors").
 const INDEX_NAME = { '^NDX': 'Nasdaq-100', '^SOX': 'PHLX Semiconductor', '^GSPC': 'S&P 500' };
 
-function RangeBar({ market, ix, range, onRange }) {
+function RangeBar({ market, ix, range, onRange, log }) {
   const index = INDEX_NAME[ix.symbol] || t(ix.label);
   const m = market;
   const months = useMemo(() => {
@@ -530,33 +542,43 @@ function RangeBar({ market, ix, range, onRange }) {
   }, [m]);
   const si = Math.max(0, months.findIndex(x => x.m === range.start));
   const ei = Math.max(si, months.findIndex(x => x.m === range.end) < 0 ? months.length - 1 : months.findIndex(x => x.m === range.end));
+  const last = months.length - 1;
+  const wide = ei - si >= 0.08 * last, atEnd = ei >= last - 0.06 * last;
+  const dateLayout = wide ? ' flip-end' : atEnd ? ' flip-end shift-start' : '';
   const commit = ({ startIndex, endIndex }) => {
     let a = startIndex, b = endIndex;
     if (b - a < MIN_MONTHS - 1) { if (a + MIN_MONTHS - 1 <= months.length - 1) b = a + MIN_MONTHS - 1; else a = b - (MIN_MONTHS - 1); }
     if (a !== si || b !== ei) onRange(months[Math.max(0, a)].m, months[b].m);
   };
   return (
-    <div className="lab-rangebar">
-      <div style={{ width: '100%', height: 74, position: 'relative' }}>
+    // Where the date labels go (see .flip-end in styles.css): the end date inside a window wide
+    // enough to hold it; in a narrow window at the right edge, inside too, with the start date
+    // moved further left so the two don't collide; elsewhere both outside, beside the handles.
+    <div className={`lab-rangebar${dateLayout}`}>
+      {/* Drag the grip under it to make it up to 2× taller. Its scale follows the switch above Growth of 1. */}
+      <ResizableHeight id="index-range" base={74}>{h => (<>
         {/* Says what the small chart is: the index, not the 1× fund drawn above. */}
-        <span className="lab-rangebar-label">{t('{index} index ({symbol}) · not a fund · monthly, log scale', { index, symbol: ix.symbol })}</span>
+        <span className="lab-rangebar-label">{log
+          ? t('{index} index ({symbol}) · not a fund · monthly, log scale', { index, symbol: ix.symbol })
+          : t('{index} index ({symbol}) · not a fund · monthly, nominal scale', { index, symbol: ix.symbol })}</span>
         <ResponsiveContainer>
-          {/* Room on the right for the end date shown beside the right handle. */}
-          <LineChart data={months} margin={{ top: 0, right: 56, bottom: 0, left: 56 }}>
+          {/* Same plot edges as Growth of 1 above (its 56px axis on the left, 12px on the
+              right), so the window lines up with the chart it sets the dates of. */}
+          <LineChart data={months} margin={{ top: 0, right: 12, bottom: 0, left: 56 }}>
             <XAxis dataKey="m" hide />
             {/* Remounted when the range changes elsewhere, so the window always shows the card's dates. */}
-            <Brush key={`${si}-${ei}-${months.length}`} dataKey="m" height={70} startIndex={si} endIndex={ei}
+            <Brush key={`${si}-${ei}-${months.length}-${log ? 'log' : 'nominal'}`} dataKey="m" height={h - 4} startIndex={si} endIndex={ei}
               travellerWidth={10} stroke="var(--accent)" fill="var(--panel-2)" tickFormatter={x => x} alwaysShowText
               leaveTimeOut={600000} onDragEnd={commit}>
               <AreaChart data={months}>
-                <YAxis hide scale="log" domain={['auto', 'auto']} />
+                <YAxis hide scale={log ? 'log' : 'linear'} domain={log ? ['auto', 'auto'] : [0, 'auto']} />
                 <Area dataKey="v" stroke="var(--lab-1x)" fill="var(--lab-1x)" fillOpacity={0.25} isAnimationActive={false} />
               </AreaChart>
             </Brush>
           </LineChart>
         </ResponsiveContainer>
-      </div>
-      <p className="lab-note">{t('The small chart is the {index} index itself ({symbol}): its price only, without the dividends and fees in the {fund} line above, one point a month on a log scale. Drag the handles, or the window between them, to change the date range ({first} to {last} available).', { index, symbol: ix.symbol, fund: ix.funds[1].ticker, first: months[0]?.m, last: months.at(-1)?.m })}</p>
+      </>)}</ResizableHeight>
+      <p className="lab-note">{t('The small chart is the {index} index itself ({symbol}): its price only, without the dividends and fees in the {fund} line above, one point a month on {scale}. Drag the handles, or the window between them, to change the date range ({first} to {last} available).', { index, symbol: ix.symbol, fund: ix.funds[1].ticker, scale: log ? t('a log scale') : t('a nominal scale'), first: months[0]?.m, last: months.at(-1)?.m })}</p>
     </div>
   );
 }
@@ -575,7 +597,7 @@ function Legend({ items }) {
   return (
     <div className="lab-legend">
       {items.map(([k, label, dash]) => (
-        <span key={label}><i style={{ background: typeof k === 'number' ? LEV_COLOR[k] : k, ...(dash ? { height: 0, borderTop: `2px dashed ${k}` } : {}) }} />{label}</span>
+        <span key={label}><i style={{ background: typeof k === 'number' ? LEV_COLOR[k] : k, ...(dash ? { height: 0, borderTop: `2px ${dash === 'dot' ? 'dotted' : 'dashed'} ${k}` } : {}) }} />{label}</span>
       ))}
     </div>
   );
@@ -588,7 +610,7 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
   const wins = [win];
   const money = v => fmtMoney(v, s.ccy);
   const runs = useMemo(() => (!wins.length ? null : {
-    plan: runPlan(m, a, b, { ...plan, path: true }),
+    plan: runPlan(m, a, b, { ...plan, real: REAL_RATE, path: true }),
     all: runPlan(m, a, b, { L: plan.L, w: 1, period: 'none', initial: plan.initial, amount: plan.amount, fee: plan.fee, tax: plan.tax, path: true }),
     one: runPlan(m, a, b, { L: 1, w: 1, period: 'none', initial: plan.initial, amount: plan.amount, fee: plan.fee, tax: plan.tax, path: true }),
   }), [m, a, b, plan.L, plan.w, plan.period, plan.initial, plan.amount, ...costDeps(plan)]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -597,7 +619,7 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
     if (!runs) return [];
     const trades = new Map(runs.plan.trades.map(x => [x.i, x.amount]));
     return runs.plan.points.map((p, j) => ({
-      d: m.d[p.i], fund: p.fund, cash: p.cash, paid: p.paid,
+      d: m.d[p.i], fund: p.fund, cash: p.cash, paid: p.paid, base: p.base,
       all: runs.all.points[j]?.fund, one: runs.one.points[j]?.fund,
       buy: trades.get(p.i) > 0 ? trades.get(p.i) : null, sell: trades.get(p.i) < 0 ? trades.get(p.i) : null,
     }));
@@ -625,6 +647,7 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
       </div>
       <p className="lab-note">
         {t('{plan} from {from} to {to}: {paid} invested in total. Red bands are bear markets.', { plan: planText(s), from: ym(m.d[a]), to: ym(m.d[b]), paid: money(runs.plan.paid) })}
+        {runs.plan.baseFinal != null && ` ${t('The dotted baseline ends at {base}: what that money would have grown to at US inflation plus {r}% a year.', { base: money(runs.plan.baseFinal), r: REAL_RATE * 100 })}`}
       </p>
 
       <table className="lab-table">
@@ -654,8 +677,8 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
       </table>
       {costly && <p className="lab-note">{t('The value at the end is what you would keep after selling everything on the last day: less the trading fee on that sale and the tax on that year\'s gains (plus any tax still owed for the year before). The chart shows the holdings before that sale, after the taxes paid along the way.')}</p>}
 
-      <Legend items={[['var(--lab-mix)', t('Plan: in the fund')], ['var(--lab-cash)', t('Plan: cash')], ['var(--lab-3x)', t('All in {fund}', { fund })], ['var(--lab-1x)', t('All in {fund} (no leverage)', { fund: bench })], ['var(--text-dim)', t('Paid in'), true]]} />
-      <div style={{ width: '100%', height: 320 }}>
+      <Legend items={[['var(--lab-mix)', t('Plan: in the fund')], ['var(--lab-cash)', t('Plan: cash')], ['var(--lab-3x)', t('All in {fund}', { fund })], ['var(--lab-1x)', t('All in {fund} (no leverage)', { fund: bench })], ['var(--text-dim)', t('Paid in'), true], ...(runs.plan.baseFinal != null ? [['var(--lab-base)', t('Baseline: paid in + inflation + {r}%', { r: REAL_RATE * 100 }), 'dot']] : [])]} />
+      <ResizableHeight id="plan" base={320}>{() => (
         <ResponsiveContainer>
           <ComposedChart data={data} syncId="lab-plan" margin={{ top: 6, right: 12, bottom: 0, left: 0 }}>
             <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
@@ -668,16 +691,18 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
             <Line dataKey="all" stroke="var(--lab-3x)" dot={false} strokeWidth={1.4} isAnimationActive={false} />
             <Line dataKey="one" stroke="var(--lab-1x)" dot={false} strokeWidth={1.4} isAnimationActive={false} />
             <Line dataKey="paid" stroke="var(--text-dim)" strokeDasharray="4 4" dot={false} strokeWidth={1.2} isAnimationActive={false} />
+            {/* The baseline: what was paid in, grown with prices plus REAL_RATE. */}
+            <Line dataKey="base" stroke="var(--lab-base)" strokeDasharray="1 3" strokeLinecap="round" dot={false} strokeWidth={2} isAnimationActive={false} />
           </ComposedChart>
         </ResponsiveContainer>
-      </div>
+      )}</ResizableHeight>
       <PlanMood market={m} a={a} b={b} plan={plan} s={s} fund={fund} bench={bench} money={money} rows={runs.plan.points} />
 
       {s.period !== 'none' && s.share < 100 && (
         <>
           <h3 className="lab-sub">{t('Rebalancing: cash put into the fund after falls, and taken back out after rises')}</h3>
           <p className="lab-note">{t('Bought {fund} with cash: {bought} in total · sold {fund} back into cash: {sold} in total.', { fund, bought: money(bought), sold: money(sold) })}</p>
-          <div style={{ width: '100%', height: 130 }}>
+          <ResizableHeight id="rebalancing" base={130}>{() => (
             <ResponsiveContainer>
               <BarChart data={data} syncId="lab-plan" margin={{ top: 4, right: 12, bottom: 0, left: 0 }} stackOffset="sign">
                 <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
@@ -691,7 +716,7 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
                 <Bar dataKey="sell" stackId="t" fill="var(--lab-cash)" barSize={4} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
-          </div>
+          )}</ResizableHeight>
         </>
       )}
     </div>
@@ -713,6 +738,7 @@ function PlanTip({ active, payload, label, money, fund, bench }) {
         [p.one, <div key="one" style={{ color: 'var(--lab-1x)' }}>{t('All in {fund} (no leverage)', { fund: bench })}: {money(p.one)}</div>],
       ].sort((x, y) => y[0] - x[0]).map(x => x[1])}
       <div style={{ color: 'var(--text-dim)' }}>{t('Paid in')}: {money(p.paid)}</div>
+      {p.base != null && <div style={{ color: 'var(--lab-base)' }}>{t('Baseline: paid in + inflation + {r}%', { r: REAL_RATE * 100 })}: {money(p.base)}</div>}
     </div>
   );
 }
@@ -722,8 +748,9 @@ function AllStartsPanel({ market, wins, range, moveStart, s, plan, fund, bench }
   const m = market;
   const { value, busy } = useLater(() => {
     const go = o => wins.map(([a, b]) => runPlan(m, a, b, o));
-    const money = { initial: plan.initial, amount: plan.amount, fee: plan.fee, tax: plan.tax };
-    return { plan: go(plan), all: go({ L: plan.L, w: 1, period: 'none', ...money }), one: go({ L: 1, w: 1, period: 'none', ...money }) };
+    // Each run also carries its start month's baseline (the same savings grown with prices plus REAL_RATE).
+    const money = { initial: plan.initial, amount: plan.amount, fee: plan.fee, tax: plan.tax, real: REAL_RATE };
+    return { plan: go({ ...plan, real: REAL_RATE }), all: go({ L: plan.L, w: 1, period: 'none', ...money }), one: go({ L: 1, w: 1, period: 'none', ...money }) };
   }, [m, wins, plan.L, plan.w, plan.period, plan.initial, plan.amount, ...costDeps(plan)]);
   if (!wins.length) return null;
   // Every window invests the same amounts, so each result is shown as money: final value =
@@ -734,6 +761,7 @@ function AllStartsPanel({ market, wins, range, moveStart, s, plan, fund, bench }
   const data = value ? wins.map(([a], k) => ({
     d: ym(m.d[a]),
     plan: Math.max(value.plan[k].multiple, FLOOR) * paid, all: Math.max(value.all[k].multiple, FLOOR) * paid, one: Math.max(value.one[k].multiple, FLOOR) * paid,
+    base: value.plan[k].baseFinal != null ? (value.plan[k].baseFinal / value.plan[k].paid) * paid : null,
   })) : [];
   const sum = value ? { plan: summarize(value.plan), all: summarize(value.all), one: summarize(value.one) } : null;
   const label = `${s.share}% ${fund}`;
@@ -746,10 +774,11 @@ function AllStartsPanel({ market, wins, range, moveStart, s, plan, fund, bench }
         {busy && <span className="lab-busy">{t('Calculating…')}</span>}
       </div>
       <p className="lab-note">{t('{plan} over {length}: {paid} invested. Each point is one start month and what that investment was worth at the end (the small × is the value ÷ money invested). Click a point to move your date range there.', { plan: planText(s), length, paid: money(paid) })}
+        {' '}{t('The dotted line is each start month\'s baseline: the same savings grown with US inflation plus {r}% a year. It moves because inflation differed from one period to the next.', { r: REAL_RATE * 100 })}
         {wins.length < 36 ? ` ${t('Only {n} start months have {length} of history after them, so this comparison is thin.', { n: wins.length, length })}` : ''}</p>
       {sum && (
         <table className="lab-table">
-          <thead><tr><th /><th>{t('Median')}</th><th>{t('Bad case (worst 10%)')}</th><th>{t('Worst')}</th><th>{t('Lost money')}</th><th>{t('Median worst drop')}</th></tr></thead>
+          <thead><tr><th /><th>{t('Median')}</th><th>{t('Bad case (worst 10%)')}</th><th>{t('Worst')}</th><th>{t('Lost money')}</th><th title={t('Ended below the baseline: what you paid in, grown with US inflation plus {r}% a year', { r: REAL_RATE * 100 })}>{t('Below baseline')}</th><th>{t('Median worst drop')}</th></tr></thead>
           <tbody>
             {[['plan', t('Your plan: {label}', { label }), 'var(--lab-mix)'], ['all', t('All in {fund}', { fund }), 'var(--lab-3x)'], ['one', t('All in {fund} (no leverage)', { fund: bench }), 'var(--lab-1x)']].map(([key, name, color]) => (
               <tr key={key}>
@@ -758,13 +787,14 @@ function AllStartsPanel({ market, wins, range, moveStart, s, plan, fund, bench }
                 <td className={sum[key].p10 >= 1 ? 'up' : 'down'}>{cell(sum[key].p10)}</td>
                 <td className={sum[key].worst >= 1 ? 'up' : 'down'}>{cell(sum[key].worst)}</td>
                 <td className={sum[key].lossShare > 0.1 ? 'down' : ''}>{t('{pct} of start months', { pct: fmtPct(sum[key].lossShare).replace('+', '') })}</td>
+                <td className={sum[key].belowBaseShare > 0.1 ? 'down' : ''}>{sum[key].belowBaseShare == null ? '–' : t('{pct} of start months', { pct: fmtPct(sum[key].belowBaseShare).replace('+', '') })}</td>
                 <td className="down">{fmtPct(sum[key].medianDD)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-      <div style={{ width: '100%', height: 300, opacity: busy ? 0.5 : 1 }}>
+      <ResizableHeight id="every-start" base={300}>{() => (<div style={{ height: '100%', opacity: busy ? 0.5 : 1 }}>
         <ResponsiveContainer>
           <LineChart data={data} margin={{ top: 6, right: 12, bottom: 0, left: 0 }}
             onClick={e => { if (e?.activeLabel) moveStart(e.activeLabel); }}>
@@ -775,13 +805,14 @@ function AllStartsPanel({ market, wins, range, moveStart, s, plan, fund, bench }
             <ReferenceLine x={range.start} stroke="var(--text-dim)" />
             <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)' }} itemSorter={byValue}
               labelFormatter={d => t('Start {date}', { date: d })}
-              formatter={(v, k) => [`${money(v)} (${fmtX(v / paid)})`, k === 'plan' ? t('Your plan: {label}', { label }) : k === 'all' ? t('All in {fund}', { fund }) : t('All in {fund} (no leverage)', { fund: bench })]} />
+              formatter={(v, k) => [`${money(v)} (${fmtX(v / paid)})`, k === 'plan' ? t('Your plan: {label}', { label }) : k === 'all' ? t('All in {fund}', { fund }) : k === 'base' ? t('Baseline: paid in + inflation + {r}%', { r: REAL_RATE * 100 }) : t('All in {fund} (no leverage)', { fund: bench })]} />
             <Line dataKey="one" stroke="var(--lab-1x)" dot={false} strokeWidth={1.4} isAnimationActive={false} />
             <Line dataKey="all" stroke="var(--lab-3x)" dot={false} strokeWidth={1.4} isAnimationActive={false} />
             <Line dataKey="plan" stroke="var(--lab-mix)" dot={false} strokeWidth={2.2} isAnimationActive={false} style={{ cursor: 'pointer' }} />
+            <Line dataKey="base" stroke="var(--lab-base)" strokeDasharray="1 3" strokeLinecap="round" dot={false} strokeWidth={2} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
-      </div>
+      </div>)}</ResizableHeight>
     </div>
   );
 }
@@ -790,13 +821,15 @@ function AllStartsPanel({ market, wins, range, moveStart, s, plan, fund, bench }
 function SplitPanel({ market, wins, range, s, set, plan, fund, bench }) {
   const m = market;
   const { value: fresh, stale, busy } = useLater(() => ({
-    rows: SHARES.map(share => ({ share, ...summarize(wins.map(([a, b]) => runPlan(m, a, b, { L: s.L, w: share / 100, period: share === 100 ? 'none' : s.period, initial: plan.initial, amount: plan.amount, fee: plan.fee, tax: plan.tax }))) })),
-    one: summarize(wins.map(([a, b]) => runPlan(m, a, b, { L: 1, w: 1, period: 'none', initial: plan.initial, amount: plan.amount, fee: plan.fee, tax: plan.tax }))),
+    rows: SHARES.map(share => ({ share, ...summarize(wins.map(([a, b]) => runPlan(m, a, b, { L: s.L, w: share / 100, period: share === 100 ? 'none' : s.period, initial: plan.initial, amount: plan.amount, fee: plan.fee, tax: plan.tax, real: REAL_RATE }))) })),
+    one: summarize(wins.map(([a, b]) => runPlan(m, a, b, { L: 1, w: 1, period: 'none', initial: plan.initial, amount: plan.amount, fee: plan.fee, tax: plan.tax, real: REAL_RATE }))),
   }), [m, wins, s.L, s.period, plan.initial, plan.amount, ...costDeps(plan)]);
   const value = fresh || stale;
   const paid = totalPaid(s, range.months);
   const money = v => fmtMoney(v, s.ccy);
-  const data = value ? value.rows.map(r => ({ x: `${r.share}%`, share: r.share, median: r.median * paid, p10: r.p10 * paid, loss: r.lossShare * 100 })) : [];
+  const data = value ? value.rows.map(r => ({ x: `${r.share}%`, share: r.share, median: r.median * paid, p10: r.p10 * paid, loss: r.lossShare * 100, short: r.belowBaseShare == null ? null : r.belowBaseShare * 100 })) : [];
+  // The baseline depends only on the start months, not the split: one median line for all.
+  const baseLine = value?.one?.medianBaseX != null ? value.one.medianBaseX * paid : null;
   const cell = x => <>{money(x * paid)}<small className="lab-x">{fmtX(x)}</small></>;
   const periodName = t(PERIODS.find(p => p[0] === s.period)[1]).toLowerCase();
 
@@ -807,32 +840,36 @@ function SplitPanel({ market, wins, range, s, set, plan, fund, bench }) {
         {busy && <span className="lab-busy">{t('Calculating…')}</span>}
       </div>
       <p className="lab-note">
-        {t('Every start month again, for each share of {fund} (the rest in cash, rebalanced {period}), investing {plan} over {length} ({paid} in total). Bars: how often that lost money. Lines: the median value at the end (half the start months ended higher, half lower), and a bad case (worst 10%). Dashed lines: {bench} with no leverage. Click a column to use that split.', { fund, period: periodName, length: fmtLength(range.months), bench, plan: planText(s), paid: money(paid) })}
+        {t('Every start month again, for each share of {fund} (the rest in cash, rebalanced {period}), investing {plan} over {length} ({paid} in total). Bars: how often that lost money (red) and how often it ended below the baseline, the same savings grown with US inflation plus {r}% a year (blue). Lines: the median value at the end (half the start months ended higher, half lower), and a bad case (worst 10%). Dashed lines: {bench} with no leverage; dotted: the median baseline. Click a column to use that split.', { fund, period: periodName, length: fmtLength(range.months), bench, plan: planText(s), paid: money(paid), r: REAL_RATE * 100 })}
       </p>
-      <Legend items={[['var(--accent)', t('Median')], ['var(--amber)', t('Bad case (worst 10%)')], ['var(--red)', t('Lost money (right axis)')]]} />
-      <div style={{ width: '100%', height: 300, opacity: busy ? 0.5 : 1 }}>
+      <Legend items={[['var(--accent)', t('Median')], ['var(--amber)', t('Bad case (worst 10%)')], ['var(--red)', t('Lost money (right axis)')], ['var(--lab-base)', t('Below baseline (right axis)')], ...(baseLine != null ? [['var(--lab-base)', t('Baseline (median)'), 'dot']] : [])]} />
+      <ResizableHeight id="cash-share" base={300}>{() => (<div style={{ height: '100%', opacity: busy ? 0.5 : 1 }}>
         <ResponsiveContainer>
           <ComposedChart data={data} margin={{ top: 6, right: 12, bottom: 14, left: 0 }}
             onClick={e => { const p = e?.activePayload?.[0]?.payload; if (p) set({ share: p.share }); }}>
             <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
             <XAxis dataKey="x" stroke="var(--text-dim)" fontSize={11} label={{ value: t('Share in {fund}', { fund }), position: 'insideBottom', offset: -2, fill: 'var(--text-dim)', fontSize: 11 }} height={36} />
             <YAxis yAxisId="x" stroke="var(--text-dim)" fontSize={11} width={64} tickFormatter={money} domain={[0, 'auto']} />
-            <YAxis yAxisId="p" orientation="right" stroke="var(--red)" fontSize={11} width={40} tickFormatter={v => `${v}%`} domain={[0, 'auto']} />
+            <YAxis yAxisId="p" orientation="right" stroke="var(--text-dim)" fontSize={11} width={40} tickFormatter={v => `${v}%`} domain={[0, 'auto']} />
             <ReferenceLine yAxisId="x" x={`${s.share}%`} stroke="var(--text-dim)" />
             {value && <ReferenceLine yAxisId="x" y={value.one.median * paid} stroke="var(--accent)" strokeDasharray="4 4" />}
             {value && <ReferenceLine yAxisId="x" y={value.one.p10 * paid} stroke="var(--amber)" strokeDasharray="4 4" />}
             <ReferenceLine yAxisId="x" y={paid} stroke="var(--red)" strokeDasharray="2 4" label={{ value: t('paid in {amount}', { amount: money(paid) }), fill: 'var(--red)', fontSize: 10, position: 'insideTopLeft' }} />
+            {baseLine != null && <ReferenceLine yAxisId="x" y={baseLine} stroke="var(--lab-base)" strokeDasharray="1 3" strokeWidth={2} label={{ value: t('baseline {amount} (median)', { amount: money(baseLine) }), fill: 'var(--lab-base)', fontSize: 10, position: 'insideTopLeft' }} />}
             <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)' }}
               labelFormatter={x => t('{share} in {fund}', { share: x, fund })}
-              formatter={(v, k) => (k === 'loss' ? [`${v.toFixed(0)}%`, t('Lost money')] : [`${money(v)} (${fmtX(v / paid)})`, k === 'median' ? t('Median') : t('Bad case (worst 10%)')])} />
+              formatter={(v, k) => (k === 'loss' ? [`${v.toFixed(0)}%`, t('Lost money')] : k === 'short' ? [`${v.toFixed(0)}%`, t('Below baseline')] : [`${money(v)} (${fmtX(v / paid)})`, k === 'median' ? t('Median') : t('Bad case (worst 10%)')])} />
             <Bar yAxisId="p" dataKey="loss" fill="var(--red)" fillOpacity={0.35} isAnimationActive={false} style={{ cursor: 'pointer' }}>
+              {data.map(r => <Cell key={r.share} fillOpacity={r.share === s.share ? 0.7 : 0.3} />)}
+            </Bar>
+            <Bar yAxisId="p" dataKey="short" fill="var(--lab-base)" isAnimationActive={false} style={{ cursor: 'pointer' }}>
               {data.map(r => <Cell key={r.share} fillOpacity={r.share === s.share ? 0.7 : 0.3} />)}
             </Bar>
             <Line yAxisId="x" dataKey="median" stroke="var(--accent)" strokeWidth={2} isAnimationActive={false} />
             <Line yAxisId="x" dataKey="p10" stroke="var(--amber)" strokeWidth={2} isAnimationActive={false} />
           </ComposedChart>
         </ResponsiveContainer>
-      </div>
+      </div>)}</ResizableHeight>
       {value && (
         <table className="lab-table compact">
           <thead><tr><th>{t('In {fund}', { fund })}</th>{value.rows.map(r => <th key={r.share} className={r.share === s.share ? 'sel' : ''}>{r.share}%</th>)}<th>{bench}</th></tr></thead>
@@ -840,6 +877,9 @@ function SplitPanel({ market, wins, range, s, set, plan, fund, bench }) {
             <tr><td>{t('Median')}</td>{value.rows.map(r => <td key={r.share} className={r.share === s.share ? 'sel' : ''}>{cell(r.median)}</td>)}<td>{cell(value.one.median)}</td></tr>
             <tr><td>{t('Bad case (worst 10%)')}</td>{value.rows.map(r => <td key={r.share} className={`${r.p10 >= 1 ? 'up' : 'down'}${r.share === s.share ? ' sel' : ''}`}>{cell(r.p10)}</td>)}<td className={value.one.p10 >= 1 ? 'up' : 'down'}>{cell(value.one.p10)}</td></tr>
             <tr><td>{t('Lost money')}</td>{value.rows.map(r => <td key={r.share} className={r.share === s.share ? 'sel' : ''}>{fmtPct(r.lossShare).replace('+', '')}</td>)}<td>{fmtPct(value.one.lossShare).replace('+', '')}</td></tr>
+            {value.one.belowBaseShare != null && (
+              <tr><td>{t('Below baseline')}</td>{value.rows.map(r => <td key={r.share} className={r.share === s.share ? 'sel' : ''}>{fmtPct(r.belowBaseShare).replace('+', '')}</td>)}<td>{fmtPct(value.one.belowBaseShare).replace('+', '')}</td></tr>
+            )}
             <tr><td>{t('Median worst drop')}</td>{value.rows.map(r => <td key={r.share} className={`down${r.share === s.share ? ' sel' : ''}`}>{fmtPct(r.medianDD)}</td>)}<td className="down">{fmtPct(value.one.medianDD)}</td></tr>
           </tbody>
         </table>

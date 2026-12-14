@@ -14,6 +14,7 @@
   --lab-3x: #c084fc;
   --lab-cash: #2dd4bf;
   --lab-mix: #fb923c;
+  --lab-base: #38bdf8; /* the inflation + real-return baseline (dotted) */
   --hover: rgba(255,255,255,0.04);
   color-scheme: dark;
 }
@@ -35,6 +36,7 @@
   --lab-3x: #8b3fd9;
   --lab-cash: #0f9488;
   --lab-mix: #d9590b;
+  --lab-base: #0284c7;
   --hover: rgba(0,0,0,0.04);
   color-scheme: light;
 }
@@ -306,6 +308,13 @@ tr:hover td { background: var(--panel-2); }
 .lab-total { margin-top: 8px; font-size: 12px; color: var(--text-dim); }
 .lab-rangebar { margin-top: 4px; }
 /* Name tag inside the date range bar: top left of the drawing, clear of the left handle. */
+/* Strategy Lab: the scale switch above Growth of 1 (it also scales the index bar). */
+.lab-scale-row { display: flex; align-items: center; gap: 8px; margin: 12px 0 -4px; font-size: 12px; color: var(--text-dim); }
+/* The range bar ends where Growth of 1 ends, with no room beside the right handle for the
+   end date: draw it inside the window instead, left of that handle (the chart library puts
+   it 5px right of the 10px handle; this moves it 20px left and right-aligns it). */
+.lab-rangebar.flip-end .recharts-brush-texts text:last-child { text-anchor: end; transform: translateX(-20px); }
+.lab-rangebar.shift-start .recharts-brush-texts text:first-child { transform: translateX(-52px); }
 .lab-rangebar-label {
   position: absolute; top: 4px; left: 76px; z-index: 1; pointer-events: none;
   font-size: 11px; color: var(--text); background: var(--panel); opacity: .85;
@@ -341,4 +350,13 @@ tr:hover td { background: var(--panel-2); }
 .mood-legend em { font-style: normal; color: var(--text-dim); }
 .mood-legend .mood-side { min-width: 64px; font-weight: 600; color: var(--text-dim); }
 .mood-table { margin-top: 10px; }
+.mood-table th { white-space: normal; vertical-align: bottom; } /* six columns: let headings wrap */
 .mood-table td small.lab-x { display: block; margin: 2px 0 0; }
+
+/* Strategy Lab: a chart the reader can drag taller (components/ResizableHeight.jsx). */
+.resizable { position: relative; }
+.resize-grip { height: 10px; margin: 2px 0 4px; cursor: ns-resize; display: flex; align-items: center; justify-content: center; border-radius: 4px; touch-action: none; }
+.resize-grip span { width: 44px; height: 4px; border-radius: 2px; background: var(--border); transition: background .15s, width .15s; }
+.resize-grip:hover span, .resize-grip:focus-visible span { background: var(--accent); width: 64px; }
+.resize-grip:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.resize-outline { position: absolute; left: 0; right: 0; top: 0; border: 1px dashed var(--accent); border-radius: 4px; pointer-events: none; }

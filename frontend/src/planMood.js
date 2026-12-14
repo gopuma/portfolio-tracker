@@ -1,46 +1,43 @@
 /**
- * How a plan felt along the way, both ways: the thrill of a run of profit and the fear of
- * a fall. Pure: it reads a daily plan path from runPlan (`path: 'daily'`) and its dates.
+ * How a plan felt along the way, both ways, against a baseline: everything paid in, grown
+ * with US consumer prices plus a real rate (3%: runPlan's `real`), like money in an
+ * inflation-protected bond. Ahead of it is the profit side (calm … euphoria), behind it the
+ * loss side (uneasy … despair). Pure: it reads a daily plan path from runPlan
+ * (`path: 'daily'`, each point with its `base`) and its dates.
  *
- *   - Loss side: the balance against the highest balance so far (the drop you'd see in your
- *     account). Measured on the balance, deposits included, because that is the number an
- *     investor watches; money paid in during a fall softens it.
- *   - Profit side: near the high, how much the plan grew over the past 12 months, not
- *     counting new deposits (each day's growth is its balance less that day's deposit,
- *     over the day before), so saving more never looks like profit.
+ * Also, for the table: the biggest fall from a high and the best 12 months in money (the
+ * year's growth not counting new deposits, so saving more never looks like profit), and the
+ * longest stretches below an earlier high, the baseline and the money paid in.
  *
- * The moods are rules of thumb for how such a gain or fall feels, not measured feelings.
+ * The moods are rules of thumb for how such a lead or shortfall feels, not measured feelings.
  */
 
 const DAY_MS = 86_400_000;
 
-// Further below the high than this, the fall sets the mood; closer, the year's gain does.
-export const NEAR_HIGH = -0.10;
-
-// Profit side, by the gain over the past 12 months: `from` is the smallest gain for it.
+// Within this of the baseline is calm; 10% or more behind it is the loss side.
+export const CALM_FLOOR = -0.10;
+// Ahead of the baseline by `from` or more (as a fraction: 0.3 = 30% ahead); calm is
+// anything less, down to (not including) CALM_FLOOR.
 export const UP_MOODS = [
-  { key: 'euphoria', label: 'Euphoria', range: 'over 100% up in a year', from: 1.00 },
-  { key: 'thrill', label: 'Thrill', range: '60–100% up', from: 0.60 },
-  { key: 'excitement', label: 'Excitement', range: '30–60% up', from: 0.30 },
-  { key: 'optimism', label: 'Optimism', range: '10–30% up', from: 0.10 },
-  { key: 'calm', label: 'Calm', range: 'under 10% up, near the high', from: -Infinity },
+  { key: 'euphoria', label: 'Euphoria', range: 'over 2× the baseline', from: 1.00 },
+  { key: 'thrill', label: 'Thrill', range: '60–100% above', from: 0.60 },
+  { key: 'excitement', label: 'Excitement', range: '30–60% above', from: 0.30 },
+  { key: 'optimism', label: 'Optimism', range: '10–30% above', from: 0.10 },
+  { key: 'calm', label: 'Calm', range: 'within 10% of the baseline', from: -Infinity },
 ];
-// Loss side, by the drop from the high: `above` is the shallowest drop for the next mood down.
+// Behind the baseline: `above` is the smallest shortfall for the next mood down.
 export const DOWN_MOODS = [
-  { key: 'uneasy', label: 'Uneasy', range: '10–25% below the high', above: -0.25 },
+  { key: 'uneasy', label: 'Uneasy', range: '10–25% below the baseline', above: -0.25 },
   { key: 'fear', label: 'Fear', range: '25–50% below', above: -0.50 },
   { key: 'panic', label: 'Panic', range: '50–75% below', above: -0.75 },
   { key: 'despair', label: 'Despair', range: 'over 75% below', above: -Infinity },
 ];
 export const MOODS = [...UP_MOODS, ...DOWN_MOODS];
 
-/**
- * The mood for a day: from the drop from the high (0 at a high, −0.4 for 40% below it) when
- * it is deeper than NEAR_HIGH, else from the gain over the past year (0.5 for +50%).
- */
-export function moodOf(drop, yearGain = 0) {
-  if (drop <= NEAR_HIGH) return DOWN_MOODS.find(x => drop > x.above) || DOWN_MOODS.at(-1);
-  return UP_MOODS.find(x => yearGain >= x.from) || UP_MOODS.at(-1);
+/** The mood for a balance this far from the baseline (0.5 = 50% ahead, −0.4 = 40% behind). */
+export function moodOf(vsBase) {
+  if (vsBase > CALM_FLOOR) return UP_MOODS.find(x => vsBase >= x.from);
+  return DOWN_MOODS.find(x => vsBase > x.above) || DOWN_MOODS.at(-1);
 }
 export const isUpMood = mood => UP_MOODS.includes(mood);
 
@@ -57,16 +54,19 @@ function yearAgo(dates, k, from) {
 }
 
 /**
- * Per day of a daily plan path ([{ fund, cash, paid }]) and its dates: the balance, the
- * highest balance so far and the day it was reached (index into the path), the drop from
- * it (≤ 0), the growth index (1 on the first day; moves with the plan's gains and losses,
- * not its deposits), and the gain over the past 12 months, as a fraction and in money
- * (both since the start while the plan is under a year old).
+ * Per day of a daily plan path ([{ fund, cash, paid, base }]) and its dates: the balance,
+ * the baseline (`base`; what was paid in when the path has none) and how far the balance
+ * is from it (`vsBase`: 0.5 = 50% ahead), the highest balance so far and the day it was
+ * reached (index into the path), the drop from it (≤ 0), the growth index (1 on the first
+ * day; moves with the plan's gains and losses, not its deposits), and the gain over the
+ * past 12 months, as a fraction and in money (both since the start while the plan is
+ * under a year old).
  */
 export function feltPath(points, dates) {
   const n = points.length;
   const value = new Float64Array(n), peak = new Float64Array(n), drop = new Float64Array(n);
   const growth = new Float64Array(n), yearGain = new Float64Array(n), yearMoney = new Float64Array(n);
+  const base = new Float64Array(n), vsBase = new Float64Array(n);
   const peakAt = new Int32Array(n);
   let hi = -Infinity, hiAt = 0, j = 0;
   for (let k = 0; k < n; k++) {
@@ -75,6 +75,8 @@ export function feltPath(points, dates) {
     if (v >= hi) { hi = v; hiAt = k; }
     peak[k] = hi; peakAt[k] = hiAt;
     drop[k] = hi > 0 ? v / hi - 1 : 0;
+    base[k] = points[k].base ?? points[k].paid;
+    vsBase[k] = base[k] > 0 ? v / base[k] - 1 : 0;
     if (k === 0) growth[k] = 1;
     else {
       const deposit = points[k].paid - points[k - 1].paid;
@@ -85,7 +87,7 @@ export function feltPath(points, dates) {
     yearGain[k] = growth[j] > 0 ? growth[k] / growth[j] - 1 : 0;
     yearMoney[k] = (v - value[j]) - (points[k].paid - points[j].paid);
   }
-  return { value, peak, peakAt, drop, growth, yearGain, yearMoney };
+  return { value, peak, peakAt, drop, growth, yearGain, yearMoney, base, vsBase };
 }
 
 const monthsBetween = (from, to) => (Date.parse(to) - Date.parse(from)) / (DAY_MS * 365.25 / 12);
@@ -103,10 +105,11 @@ const monthsBetween = (from, to) => (Date.parse(to) - Date.parse(from)) / (DAY_M
  *   - belowPaid: the longest stretch with the balance below the money paid in so far:
  *     { months, from, to, recovered }, or null if it never was; and `shareBelowPaid`,
  *     the share of days below it.
+ *   - belowBase, shareBelowBase: the same against the baseline.
  */
 export function nerveStats(points, dates) {
   const n = points.length;
-  if (!n) return { maxDrop: null, bestYear: null, underHigh: null, belowPaid: null, shareBelowPaid: 0 };
+  if (!n) return { maxDrop: null, bestYear: null, underHigh: null, belowPaid: null, shareBelowPaid: 0, belowBase: null, shareBelowBase: 0 };
   const f = feltPath(points, dates);
 
   let maxDrop = null;
@@ -142,25 +145,32 @@ export function nerveStats(points, dates) {
   }
   if (start >= 0) closeHigh(n - 1, false);
 
-  let belowPaid = null, below = 0;
-  start = -1;
-  const closePaid = (end, recovered) => {
-    const months = monthsBetween(dates[start], dates[end]);
-    if (!belowPaid || months > belowPaid.months) belowPaid = { months, from: dates[start], to: dates[end], recovered };
+  // Longest stretch below a moving line (the money paid in, or the baseline): a balance
+  // within PAID_TOLERANCE of it counts as level, so a commission alone doesn't count.
+  const longestBelow = line => {
+    let best = null, below = 0, from = -1;
+    const close = (end, recovered) => {
+      const months = monthsBetween(dates[from], dates[end]);
+      if (!best || months > best.months) best = { months, from: dates[from], to: dates[end], recovered };
+    };
+    for (let k = 0; k < n; k++) {
+      const under = line[k] > 0 && f.value[k] < line[k] * (1 - PAID_TOLERANCE);
+      if (under) { below++; if (from < 0) from = k; }
+      else if (from >= 0) { close(k, true); from = -1; }
+    }
+    if (from >= 0) close(n - 1, false);
+    return { stretch: best, share: below / n };
   };
-  for (let k = 0; k < n; k++) {
-    const paid = points[k].paid;
-    const under = paid > 0 && f.value[k] < paid * (1 - PAID_TOLERANCE);
-    if (under) { below++; if (start < 0) start = k; }
-    else if (start >= 0) { closePaid(k, true); start = -1; }
-  }
-  if (start >= 0) closePaid(n - 1, false);
+  const paidLine = points.map(p => p.paid);
+  const bp = longestBelow(paidLine), bb = longestBelow(f.base);
 
   return {
     maxDrop: maxDrop && { amount: maxDrop.amount, from: dates[maxDrop.fromK], to: dates[maxDrop.toK], peakValue: maxDrop.peakValue, lowValue: maxDrop.lowValue },
     bestYear,
     underHigh,
-    belowPaid,
-    shareBelowPaid: below / n,
+    belowPaid: bp.stretch,
+    shareBelowPaid: bp.share,
+    belowBase: bb.stretch,
+    shareBelowBase: bb.share,
   };
 }

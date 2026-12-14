@@ -5,7 +5,8 @@
  *   - Yahoo, adjusted close back to 1985: every non-cash holding in any portfolio, every
  *     proxy in services/historicalReplay.js, and the USD/KRW and JPY/KRW rates
  *   - FRED: DEXKOUS (KRW per USD, from 1981) and DEXJPUS (JPY per USD) to carry the
- *     exchange rates back before Yahoo's start in Dec 2003; DTB3 (3-month T-bill rate)
+ *     exchange rates back before Yahoo's start in Dec 2003; DTB3 (3-month T-bill rate);
+ *     CPIAUCSL (US consumer prices, for the Strategy Lab's inflation baseline)
  *   - TBILL: a total-return index built from DTB3, for T-bill funds
  *   - the Strategy Lab's indices and real leveraged funds (services/strategyLab.js)
  *   - KRX-GOLD-SPOT and UPBIT-KRW-BTC aren't on Yahoo, so their rows are copied from `prices`

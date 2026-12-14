@@ -14,7 +14,8 @@ import { fetchDailyBars } from './priceFetcher.js';
 import { HISTORY_FROM, tbillIndex } from './historicalReplay.js';
 import { LAB_INDEXES, LAB_FUNDS } from './strategyLab.js';
 
-export const FRED_SERIES = ['DEXKOUS', 'DEXJPUS', 'DTB3'];
+// CPIAUCSL (US consumer prices, monthly) is for the Strategy Lab's inflation baseline.
+export const FRED_SERIES = ['DEXKOUS', 'DEXJPUS', 'DTB3', 'CPIAUCSL'];
 const DAY_MS = 86_400_000;
 
 /** Days from HISTORY_FROM to today, plus a margin: a request for the whole history. */
