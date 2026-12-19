@@ -496,7 +496,7 @@ function MarketPanel({ market, segs, ix, s, win, range, onRange, onScale }) {
       <h3 className="lab-sub">{t('Each bull and bear market in your date range: what 1 became')}</h3>
       <p className="lab-note">{t('Bars grow right for a gain and left for a loss, on a log scale: one step is ×10. Bear-market rows are red; "…" marks a phase cut short by your dates.')}</p>
       <div className="lab-phases">
-        <ResizableHeight id="phases" base={rows.length * 52 + 40}>{() => (
+        <div style={{ height: rows.length * 52 + 40 }}>
           <ResponsiveContainer>
             <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 70, bottom: 4, left: 4 }} barCategoryGap={6}
               onClick={e => { if (e?.activeTooltipIndex != null) setView(Number(e.activeTooltipIndex)); }}>
@@ -518,7 +518,7 @@ function MarketPanel({ market, segs, ix, s, win, range, onRange, onScale }) {
               </Bar>
             </BarChart>
           </ResponsiveContainer>
-        )}</ResizableHeight>
+        </div>
       </div>
     </div>
   );
@@ -678,7 +678,7 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
       {costly && <p className="lab-note">{t('The value at the end is what you would keep after selling everything on the last day: less the trading fee on that sale and the tax on that year\'s gains (plus any tax still owed for the year before). The chart shows the holdings before that sale, after the taxes paid along the way.')}</p>}
 
       <Legend items={[['var(--lab-mix)', t('Plan: in the fund')], ['var(--lab-cash)', t('Plan: cash')], ['var(--lab-3x)', t('All in {fund}', { fund })], ['var(--lab-1x)', t('All in {fund} (no leverage)', { fund: bench })], ['var(--text-dim)', t('Paid in'), true], ...(runs.plan.baseFinal != null ? [['var(--lab-base)', t('Baseline: paid in + inflation + {r}%', { r: REAL_RATE * 100 }), 'dot']] : [])]} />
-      <ResizableHeight id="plan" base={320}>{() => (
+      <div style={{ height: 320 }}>
         <ResponsiveContainer>
           <ComposedChart data={data} syncId="lab-plan" margin={{ top: 6, right: 12, bottom: 0, left: 0 }}>
             <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
@@ -695,7 +695,7 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
             <Line dataKey="base" stroke="var(--lab-base)" strokeDasharray="1 3" strokeLinecap="round" dot={false} strokeWidth={2} isAnimationActive={false} />
           </ComposedChart>
         </ResponsiveContainer>
-      )}</ResizableHeight>
+      </div>
       <PlanMood market={m} a={a} b={b} plan={plan} s={s} fund={fund} bench={bench} money={money} rows={runs.plan.points} />
 
       {s.period !== 'none' && s.share < 100 && (

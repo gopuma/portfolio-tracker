@@ -1215,6 +1215,9 @@ export const KO = {
   "Buys at cost above the line, sales at their proceeds below. Deposits and withdrawals of cash are not included.": "선 위는 매수 금액, 아래는 매도 대금입니다. 현금 입출금은 포함하지 않습니다.",
   "What you had invested in the holdings on screen": "화면에 보이는 종목에 투자한 원금",
   "No cost basis for these periods: they come before your first recorded trade, so what you paid is not known. Pick a range that includes your trades, or switch to Value.": "이 기간에는 매입 원가가 없습니다: 첫 거래 기록 이전이라 낸 금액을 알 수 없습니다. 거래가 포함된 기간을 고르거나 평가액으로 바꿔 보세요.",
+  // Portfolio page: holdings panel tabs and add forms
+  "+ Add a holding or cash": "+ 종목·현금 추가",
+  "Close the forms": "입력란 닫기",
   // Spending page
   "No categories": "분류 없음",
   "{n} of {m} categories": "분류 {m}개 중 {n}개",

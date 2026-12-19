@@ -356,12 +356,17 @@ function ChartTooltip({ active, payload, ccy, symbols, hoverKey, daily, metric =
 }
 
 // Tooltip for the bought/sold bars: the period's money in and out, then each holding's.
-function FlowTooltip({ active, payload, ccy, symbols, daily }) {
+/**
+ * Tooltip of the bought-and-sold chart. `symbols` are the holdings with flows in view;
+ * `colorOf` gives a holding the colour its bars have. `hot` ({ key, side: 'buy'|'sell' }) is
+ * the segment under the pointer: its row and amount are highlighted.
+ */
+function FlowTooltip({ active, payload, ccy, symbols, colorOf, daily, hot }) {
   if (!active || !payload?.length) return null;
   const row = payload[0].payload;
   const label = daily ? fmtDay(row.date) : fmtMonth(row.month);
   const items = symbols
-    .map((s, i) => ({ s, i, buy: row[`b_${s.key}`] || 0, sell: -(row[`x_${s.key}`] || 0) }))
+    .map(s => ({ s, buy: row[`b_${s.key}`] || 0, sell: -(row[`x_${s.key}`] || 0) }))
     .filter(x => x.buy > 0 || x.sell > 0)
     .sort((a, b) => (b.buy + b.sell) - (a.buy + a.sell));
   if (items.length === 0) return null;
@@ -375,14 +380,18 @@ function FlowTooltip({ active, payload, ccy, symbols, daily }) {
         <div style={{ color: 'var(--text)' }}>{t('Net')} {net >= 0 ? '+' : '−'}{fmtMoney(Math.abs(net), ccy)}</div>
       )}
       <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
-        {items.map(({ s, i, buy, sell }) => (
-          <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, lineHeight: 1.45 }}>
-            <span style={{ width: 9, height: 9, borderRadius: 2, background: seriesColor(s.symbol, i), flexShrink: 0 }} />
-            <span style={{ color: DIM, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.symbol}</span>
-            {buy > 0 && <span style={{ color: GREEN }}>+{fmtMoney(buy, ccy)}</span>}
-            {sell > 0 && <span style={{ color: RED }}>−{fmtMoney(sell, ccy)}</span>}
-          </div>
-        ))}
+        {items.map(({ s, buy, sell }) => {
+          const on = hot?.key === s.key;
+          const val = side => (on && hot.side === side ? { fontWeight: 700, textDecoration: 'underline', textUnderlineOffset: 2 } : null);
+          return (
+            <div key={s.key} className={`flow-tip-row${on ? ' hot' : ''}`}>
+              <span style={{ width: 9, height: 9, borderRadius: 2, background: colorOf(s), flexShrink: 0 }} />
+              <span className="flow-tip-name">{s.symbol}</span>
+              {buy > 0 && <span style={{ color: GREEN, ...val('buy') }}>+{fmtMoney(buy, ccy)}</span>}
+              {sell > 0 && <span style={{ color: RED, ...val('sell') }}>−{fmtMoney(sell, ccy)}</span>}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -512,6 +521,8 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
   const [loading, setLoading] = useState(true);
   // Stock currently hovered (in the chart or legend); highlights it everywhere.
   const [hoverKey, setHoverKey] = useState(null);
+  // The bought-and-sold segment under the pointer: { key, side: 'buy'|'sell' }.
+  const [flowHot, setFlowHot] = useState(null);
   // Trailing window in months to display (null = all available). Opens on the last year.
   const [rangeMonths, setRangeMonths] = useState(DEFAULT_RANGE_MONTHS);
   const [draft, setDraft] = useState(String(DEFAULT_RANGE_MONTHS));
@@ -1012,18 +1023,20 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
                     <XAxis dataKey={daily ? 'date' : 'month'} hide />
                     <YAxis stroke="var(--text-dim)" fontSize={10} width={52} tickFormatter={fmtCompact} />
                     <ReferenceLine y={0} stroke="var(--text-dim)" />
-                    <Tooltip cursor={{ fill: 'var(--panel-2)', fillOpacity: 0.5 }} content={<FlowTooltip ccy={ccy} symbols={flowSyms} daily={daily} />} />
+                    <Tooltip cursor={{ fill: 'var(--panel-2)', fillOpacity: 0.5 }} content={<FlowTooltip ccy={ccy} symbols={flowSyms} daily={daily} hot={flowHot}
+                      colorOf={s => seriesColor(s.symbol, symbols.findIndex(x => x.key === s.key))} />} />
                     {flowSyms.flatMap(s => {
                       const i = symbols.findIndex(x => x.key === s.key);
                       const dim = hoverKey && hoverKey !== s.key;
                       const common = {
                         stackId: 'flow', fill: seriesColor(s.symbol, i), fillOpacity: dim ? 0.2 : 1, maxBarSize: 72,
                         isAnimationActive: false,
-                        onMouseEnter: () => setHoverKey(s.key), onMouseLeave: () => setHoverKey(null),
+                        onMouseLeave: () => { setHoverKey(null); setFlowHot(null); },
                       };
+                      const enter = side => () => { setHoverKey(s.key); setFlowHot({ key: s.key, side }); };
                       return [
-                        <Bar key={`b_${s.key}`} dataKey={`b_${s.key}`} name={s.symbol} {...common} />,
-                        <Bar key={`x_${s.key}`} dataKey={`x_${s.key}`} name={s.symbol} {...common} />,
+                        <Bar key={`b_${s.key}`} dataKey={`b_${s.key}`} name={s.symbol} {...common} onMouseEnter={enter('buy')} />,
+                        <Bar key={`x_${s.key}`} dataKey={`x_${s.key}`} name={s.symbol} {...common} onMouseEnter={enter('sell')} />,
                       ];
                     })}
                   </ComposedChart>
