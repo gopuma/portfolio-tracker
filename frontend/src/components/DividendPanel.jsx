@@ -90,7 +90,7 @@ export function useDividendData(portfolioId, reloadKey) {
 }
 
 // Nothing to say for a portfolio that has never paid or earned a dividend.
-const hasDividends = data => !!data?.totals && (data.totals.annual_income > 0 || data.totals.earned > 0);
+export const hasDividends = data => !!data?.totals && (data.totals.annual_income > 0 || data.totals.earned > 0);
 
 /** The three dividend cards, laid out as one more row of the page's top cards. */
 export function DividendCards({ data }) {
@@ -137,14 +137,20 @@ export function DividendCards({ data }) {
 }
 
 /** Per-holding dividends: yields, income, dividends earned and total return. */
-export default function DividendPanel({ data }) {
+// A holding that has paid nothing in the last 12 months and earned you nothing.
+const paysNothing = s => !(s.payments_12m > 0) && !(s.earned > 0);
+
+/**
+ * The dividends of each holding, as the Dividends tab of the portfolio page's holdings
+ * panel. Holdings that pay nothing go last, faded.
+ */
+export function DividendTable({ data }) {
   if (!hasDividends(data)) return null;
   const ccy = data.base_currency;
-  const rows = data.by_symbol;
+  const rows = [...data.by_symbol.filter(s => !paysNothing(s)), ...data.by_symbol.filter(paysNothing)];
 
   return (
-    <div className="panel">
-      <h2 style={{ marginTop: 0 }}>{t('Dividends')}</h2>
+    <>
       <div style={{ overflowX: 'auto' }}>
         <table>
           <thead>
@@ -162,7 +168,7 @@ export default function DividendPanel({ data }) {
           </thead>
           <tbody>
             {rows.map(s => (
-              <tr key={s.symbol}>
+              <tr key={s.symbol} className={paysNothing(s) ? 'row-faded' : undefined}>
                 <td>
                   <Link to={`/instruments/${encodeURIComponent(s.symbol)}`}>{s.symbol}</Link>
                   <div style={{ fontSize: 11, ...dim }}>{s.shares > 0 ? s.name : t('Sold')}</div>
@@ -187,6 +193,6 @@ export default function DividendPanel({ data }) {
       <p style={{ fontSize: 12, ...dim, marginTop: 12, marginBottom: 0, lineHeight: 1.6 }}>
         {t('Yields and yearly income use the last 12 months of payouts, so they change when a fund changes its payout. A dividend is earned on its ex-dividend date for the shares you held the day before; the cash arrives a few days later. Withholding: 15% on US dividends, 15.4% on Korean ones, none in IRP, ISA and pension accounts.')}
       </p>
-    </div>
+    </>
   );
 }

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 
 const fieldStyle = {
-  background: 'var(--panel-2)',
-  border: '1px solid var(--border)',
+  background: 'var(--field-bg)',
+  border: '1px solid var(--field-border)',
   borderRadius: 6,
   color: 'var(--text)',
   padding: '6px 8px',

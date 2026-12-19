@@ -5,7 +5,7 @@ import { useLiveQuotes } from '../useLiveQuotes.js';
 import MptPanel from './MptPanel.jsx';
 import PortfolioValueChart from './PortfolioValueChart.jsx';
 import PortfolioAnalytics from './PortfolioAnalytics.jsx';
-import DividendPanel, { DividendCards, useDividendData, withLivePrices } from './DividendPanel.jsx';
+import { DividendCards, DividendTable, hasDividends, useDividendData, withLivePrices } from './DividendPanel.jsx';
 import { t, isKo } from '../i18n.jsx';
 
 function fmtNum(n, d = 2) {
@@ -60,7 +60,7 @@ const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const field = { background: 'var(--panel-2)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '6px 8px', fontSize: 13 };
+const field = { background: 'var(--field-bg)', border: '1px solid var(--field-border)', borderRadius: 6, color: 'var(--text)', padding: '6px 8px', fontSize: 13 };
 // Subtle cue that a value is double-click editable.
 const editableHint = { borderBottom: '1px dashed var(--text-dim)', paddingBottom: 1 };
 // Subtle cue that a price is a live intraday quote rather than the stored close.
@@ -83,6 +83,20 @@ export default function PortfolioDetail() {
   const [editAccountId, setEditAccountId] = useState(null);
   const [accountDraft, setAccountDraft] = useState('');
   const [mptOpen, setMptOpen] = useState(false);
+  // The holdings panel's tab: 'holdings' or 'dividends'. A link can ask for one with
+  // #dividends; otherwise the last one picked.
+  const [tab, setTab] = useState(() =>
+    window.location.hash === '#dividends' ? 'dividends'
+      : window.location.hash === '#holdings' ? 'holdings'
+      : (localStorage.getItem('portfolio.tab') || 'holdings'));
+  const pickTab = next => {
+    setTab(next);
+    localStorage.setItem('portfolio.tab', next);
+    // Not through the router: a router navigation would scroll the page to the top.
+    window.history.replaceState(window.history.state, '', `#${next}`);
+  };
+  // The Register a Ticker and Add Cash forms, closed behind a button once there are holdings.
+  const [adding, setAdding] = useState(false);
   const [sortKey, setSortKey] = useState(null);  // column to sort holdings by
   const [sortDir, setSortDir] = useState('asc'); // 'asc' | 'desc'
   const [ver, setVer] = useState(0);             // bumped on every reload so the value chart refetches after edits
@@ -217,6 +231,9 @@ export default function PortfolioDetail() {
   const securityCount = holdings.filter(h => !isCash(h.symbol)).length;
   const full = securityCount >= data.max_holdings;
   const hasHoldings = holdings.length > 0;
+  // The Dividends tab, once the portfolio has dividends to show (they load after the page).
+  const showDivTab = hasHoldings && hasDividends(dividends);
+  const shownTab = showDivTab ? tab : 'holdings';
 
   // MPT optimizes over distinct instruments, so collapse multiple lots of the
   // same symbol into one, summing their weights. Cash is excluded (not tradable).
@@ -404,18 +421,27 @@ export default function PortfolioDetail() {
 
       {hasHoldings && <PortfolioValueChart portfolioId={id} base={ccy} reloadKey={ver} />}
 
-      {hasHoldings && <DividendPanel data={dividends} />}
-
       <div className="panel">
-        <AddHoldingForm portfolioId={id} full={full} onAdded={load} embedded accounts={accounts} holdings={holdings} />
-        <AddCashForm portfolioId={id} onAdded={load} embedded accounts={accounts} />
-        <div style={{ borderTop: '1px solid var(--border)', margin: '4px 0 16px' }} />
-
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
-          <h2 style={{ margin: 0 }}>{t('Holdings')}</h2>
+          {showDivTab ? (
+            <div className="panel-tabs" role="tablist">
+              {[['holdings', t('Holdings')], ['dividends', t('Dividends')]].map(([key, label]) => (
+                <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={shownTab === key}
+                  aria-controls="holdings-tabpanel" className={shownTab === key ? 'on' : undefined}
+                  onClick={() => pickTab(key)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <h2 style={{ margin: 0 }}>{t('Holdings')}</h2>
+          )}
           {hasHoldings && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginLeft: 'auto', justifyContent: 'flex-end' }}>
-              {!removeMode ? (
+              <button className={`btn${adding ? '' : ' ghost'}`} aria-expanded={adding} onClick={() => setAdding(a => !a)}>
+                {adding ? t('Close the forms') : t('+ Add a holding or cash')}
+              </button>
+              {shownTab !== 'holdings' ? null : !removeMode ? (
                 <button className="btn ghost" onClick={() => setRemoveMode(true)} style={{ color: 'var(--red)', borderColor: 'var(--red)' }}>
                   {t('Remove')}
                 </button>
@@ -430,7 +456,17 @@ export default function PortfolioDetail() {
             </div>
           )}
         </div>
-        {holdings.length === 0 ? (
+        {(adding || !hasHoldings) && (
+          <div className="add-forms">
+            <AddHoldingForm portfolioId={id} full={full} onAdded={load} embedded accounts={accounts} holdings={holdings} />
+            <AddCashForm portfolioId={id} onAdded={load} embedded accounts={accounts} />
+          </div>
+        )}
+
+        <div id="holdings-tabpanel" role={showDivTab ? 'tabpanel' : undefined} aria-labelledby={showDivTab ? `tab-${shownTab}` : undefined}>
+        {shownTab === 'dividends' ? (
+          <DividendTable data={dividends} />
+        ) : holdings.length === 0 ? (
           <div className="loading">{t('No holdings yet — register a ticker above.')}</div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
@@ -582,7 +618,7 @@ export default function PortfolioDetail() {
             </p>
           </div>
         )}
-        {mptSymbols.length >= 2 && (mptOpen ? (
+        {shownTab === 'holdings' && mptSymbols.length >= 2 && (mptOpen ? (
           <MptPanel
             symbols={mptSymbols}
             currentWeights={mptWeights}
@@ -593,6 +629,7 @@ export default function PortfolioDetail() {
             <button className="btn" onClick={() => setMptOpen(true)}>{t('✦ Suggest optimal allocation (MPT)')}</button>
           </div>
         ))}
+        </div>
       </div>
 
       {hasHoldings && (
