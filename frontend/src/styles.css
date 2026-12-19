@@ -448,3 +448,8 @@ tr:hover td { background: var(--panel-2); }
 .spend-tip-row { border-radius: 4px; margin: 0 -6px; padding: 0 6px; }
 .spend-tip-row.hot { background: var(--panel-2); color: var(--text); font-weight: 600; box-shadow: inset 2px 0 0 var(--text); }
 .spend-tip-row.hot .num { color: var(--text); }
+/* Portfolio chart, bought and sold: the tooltip row of the holding under the pointer. */
+.flow-tip-row { display: flex; align-items: center; gap: 6px; line-height: 1.6; border-radius: 4px; margin: 0 -6px; padding: 0 6px; }
+.flow-tip-name { color: var(--text-dim); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-tip-row.hot { background: var(--panel-2); font-weight: 600; box-shadow: inset 2px 0 0 var(--text); }
+.flow-tip-row.hot .flow-tip-name { color: var(--text); }
