@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { periodProfit, dividendTaxRate, asOf, priceChecks, cashFlows, cashBalance, isStockPayAccount, tradePrice } from '../src/services/periodProfit.js';
-import { dividendsFromEvents } from '../src/services/priceFetcher.js';
+import { dividendsFromEvents, splitsFromEvents } from '../src/services/priceFetcher.js';
 
 const series = obj => new Map(Object.entries(obj).map(([sym, pts]) => [sym, Object.entries(pts).map(([d, v]) => ({ d, v }))]));
 // KRW per USD by date; null date = today's rate.
@@ -193,4 +193,13 @@ test('periodProfit: an amount with no exchange rate is left out and listed, not 
   });
   assert.equal(r.profit, 100);
   assert.deepEqual(r.missing, ['B']);
+});
+
+test('split events: new shares per old, dated in the exchange timezone', () => {
+  assert.deepEqual(
+    splitsFromEvents({ splits: [{ date: new Date('2024-10-11T13:30:00Z'), numerator: 3, denominator: 1, splitRatio: '3:1' }] }, 'America/New_York'),
+    [{ split_date: '2024-10-11', ratio: 3 }]
+  );
+  assert.deepEqual(splitsFromEvents({ splits: { 1: { date: 1728653400, splitRatio: '1:10' } } }, 'America/New_York'), [{ split_date: '2024-10-11', ratio: 0.1 }]);
+  assert.deepEqual(splitsFromEvents(undefined, 'UTC'), []);
 });

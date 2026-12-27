@@ -44,6 +44,7 @@ function catLabel(c) {
 const groupLabel = g => (g === 'housing' ? t('Rent & utilities') : catLabel(g));
 function sourceLabel(s) {
   if (s === 'fixed') return t('Fixed monthly');
+  if (s === 'nh') return t('NH Card');
   if (s === 'hyundai') return t('Hyundai Card');
   if (s === 'kb') return t('KB Kookmin Card');
   if (s === 'naverpay') return t('Naver Pay');
@@ -525,7 +526,7 @@ function SubsidyPanel({ rules, paidBy, onChange }) {
   );
 }
 
-/** Paste a Hyundai Card or Naver Pay statement, or upload KB Kookmin Card's .xls. */
+/** Paste an NH Card, Hyundai Card or Naver Pay statement, or upload KB Kookmin Card's .xls. */
 function ImportPanel({ onDone }) {
   const [text, setText] = useState('');
   const [year, setYear] = useState(new Date().getFullYear());
@@ -553,7 +554,7 @@ function ImportPanel({ onDone }) {
   return (
     <details className="panel spend-import">
       <summary><h2 style={{ display: 'inline' }}>{t('Add a statement')}</h2></summary>
-      <p className="spend-note">{t('Paste Hyundai Card’s 이용내역 or Naver Pay’s 결제내역 as copied from the page, or upload KB Kookmin Card’s 과거이용내역 .xls. Each transaction is stored once, so overlapping statements are fine.')}</p>
+      <p className="spend-note">{t('Paste NH Card’s 이용내역 or Naver Pay’s 결제내역 as copied from the page, or Hyundai Card’s 이용내역 rows copied out of its Excel file, or upload KB Kookmin Card’s 과거이용내역 .xls. Each transaction is stored once, so overlapping statements are fine.')}</p>
       <textarea value={text} onChange={e => setText(e.target.value)} rows={8} placeholder={t('Paste a statement here')} />
       <div className="spend-filters">
         <label>{t('Year of the newest Naver Pay line')} <input type="number" value={year} onChange={e => setYear(Number(e.target.value))} style={{ width: 80 }} /></label>

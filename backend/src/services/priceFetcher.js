@@ -190,6 +190,28 @@ export function dividendsFromEvents(events, timeZone) {
 }
 
 /**
+ * Yahoo's split events → [{ split_date: 'YYYY-MM-DD', ratio }] (new shares per old: 3 for a
+ * 3-for-1 split), dated in the exchange's timezone like dividends.
+ */
+export function splitsFromEvents(events, timeZone) {
+  let fmt;
+  try { fmt = formatterFor(timeZone || 'UTC'); } catch { fmt = formatterFor('UTC'); }
+  const list = Array.isArray(events?.splits) ? events.splits : Object.values(events?.splits || {});
+  const byDate = new Map();
+  for (const x of list) {
+    let ratio = Number(x?.numerator) / Number(x?.denominator);
+    if (!(ratio > 0) && typeof x?.splitRatio === 'string') {
+      const [n, d] = x.splitRatio.split(/[:/]/).map(Number);
+      ratio = n / d;
+    }
+    const when = x?.date instanceof Date ? x.date : new Date(typeof x?.date === 'number' && x.date < 1e12 ? x.date * 1000 : x?.date);
+    if (!(ratio > 0) || ratio === 1 || Number.isNaN(when.getTime())) continue;
+    byDate.set(fmt.format(when), ratio);
+  }
+  return [...byDate.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([split_date, ratio]) => ({ split_date, ratio }));
+}
+
+/**
  * Fetch `days` of daily bars for a symbol from Yahoo, dated in the exchange's timezone,
  * with the dividends that went ex in the same window. Stores nothing.
  */
@@ -203,6 +225,7 @@ export async function fetchDailyBars(symbol, days = 365) {
     timeZone,
     bars: quotesToBars(result?.quotes, timeZone),
     dividends: dividendsFromEvents(result?.events, timeZone),
+    splits: splitsFromEvents(result?.events, timeZone),
   };
 }
 
@@ -216,6 +239,18 @@ export async function storeDividends(q, instrumentId, dividends) {
     );
   }
   return dividends.length;
+}
+
+/** Upsert splits for one instrument. */
+export async function storeSplits(q, instrumentId, splits) {
+  for (const x of splits) {
+    await q(
+      `INSERT INTO splits (instrument_id, split_date, ratio) VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE ratio = VALUES(ratio)`,
+      [instrumentId, x.split_date, x.ratio]
+    );
+  }
+  return splits.length;
 }
 
 /** Upsert bars for one instrument. `q` is a query executor (the pool's, or a transaction's). */
@@ -240,7 +275,7 @@ export async function storeBars(q, instrumentId, bars) {
  * @param {number} days  How many days back to fetch
  */
 export async function fetchAndStorePrices(instrument, days = 365) {
-  const { bars, dividends } = await fetchDailyBars(instrument.symbol, days);
+  const { bars, dividends, splits = [] } = await fetchDailyBars(instrument.symbol, days);
   if (bars.length === 0) {
     return { symbol: instrument.symbol, inserted: 0, note: 'No quotes returned' };
   }
@@ -249,6 +284,9 @@ export async function fetchAndStorePrices(instrument, days = 365) {
   let dividendCount = 0;
   try { dividendCount = await storeDividends(query, instrument.id, dividends); } catch (e) {
     console.warn(`[priceFetcher] ${instrument.symbol} dividends not stored: ${e.message}`);
+  }
+  try { await storeSplits(query, instrument.id, splits); } catch (e) {
+    console.warn(`[priceFetcher] ${instrument.symbol} splits not stored: ${e.message}`);
   }
   return {
     symbol: instrument.symbol,

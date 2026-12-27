@@ -13,7 +13,8 @@
  * (or two overlapping ones) stores each item once.
  *
  * Formats:
- *   - hyundai  : Hyundai Card's 이용내역 copied from the web page (two lines per approval)
+ *   - nh       : NH Card's 이용내역 copied from the web page (two lines per approval)
+ *   - hyundai  : Hyundai Card's 이용내역 sheet, rows copied out of Excel (one line per item)
  *   - naverpay : Naver Pay's 결제내역 copied from the app/web (one field per line)
  *   - kb       : KB Kookmin Card's 과거이용내역 .xls, as rows of cells (see xlsReader.js)
  */
@@ -28,13 +29,14 @@ const DATETIME = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/;
 /** Which format a pasted text is in, or null. */
 export function detectFormat(text) {
   const s = String(text || '');
-  if (/^\s*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\t| {2,})/m.test(s) && /일시불|할부/.test(s)) return 'hyundai';
+  if (/^\s*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\t| {2,})/m.test(s) && /일시불|할부/.test(s)) return 'nh';
+  if (/^\s*\d{4}\.\d{2}\.\d{2}\s/m.test(s) && /이용금액/.test(s) && /본인|가족/.test(s)) return 'hyundai';
   if (/^금액[+-][\d,]+ ?원/m.test(s) && /^시간\d{1,2}:\d{2}/m.test(s)) return 'naverpay';
   return null;
 }
 
 /**
- * Hyundai Card: each approval is two lines,
+ * NH Card: each approval is two lines,
  *   승인일시 | 카드번호 | 승인번호 | 포인트 사용금액 | 매출종류 | 할부기간
  *   취소일자 | 가맹점명 | 승인금액 | 할인금액 | 상품권 사용금액 | 요청방식(업종) | 청구(예정)일
  * Columns are tab-separated (two or more spaces once copied through some apps). A cancel
@@ -42,7 +44,7 @@ export function detectFormat(text) {
  * are the usual case); a line with neither a cancel date nor a billing date was never billed.
  * The card number is not kept.
  */
-export function parseHyundai(text) {
+export function parseNh(text) {
   const lines = String(text || '').split(/\r?\n/);
   const split = l => l.split(/\t| {2,}/).map(x => x.trim());
   const items = [];
@@ -59,7 +61,7 @@ export function parseHyundai(text) {
     if (!merchant || amount == null) continue;
     const approval = (a[2] || '').trim();
     items.push({
-      source: 'hyundai',
+      source: 'nh',
       source_ref: approval && !/^0+$/.test(approval) ? approval : `${a[0]}|${merchant}|${amount}`,
       spent_at: `${m[1]} ${m[2]}`,
       merchant,
@@ -71,6 +73,55 @@ export function parseHyundai(text) {
       pay_method: (a[4] || '').trim() || null,
       billed_on: DATE.test(billed) ? billed : null,
     });
+  }
+  return items;
+}
+
+/**
+ * Hyundai Card 이용내역 (the .xlsx download, rows copied out of Excel), one line per item:
+ *   이용일 | 카드번호 | 가맹점명 | 이용금액 | 관계 | 할부 | 사업자번호
+ * Columns are tabs or runs of spaces, and a foreign shop's name can hold a run of spaces
+ * itself, so the line is read around its fixed parts: the date first, then the masked card
+ * number, and the amount just before 본인 or 가족. A card discount comes as its own negative
+ * line right under the purchase (e.g. "ZERO ... 0.7%할인"); it is folded into that purchase's
+ * `discount`, so amount − discount is what was billed. Any other negative line is a refund.
+ * There is no approval number or time: an item is known by date, shop and amount, and a
+ * repeat of all three on one day by its count. The card and business numbers are not kept.
+ */
+export function parseHyundai(text) {
+  const LINE = /^\s*(\d{4})\.(\d{2})\.(\d{2})\s+\S*\*\S*\s+(.+?)\s+(-?[\d,]+)\s+(본인|가족)(?:\s+(.*))?$/;
+  const items = [];
+  const seen = new Map();
+  let last = null;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = LINE.exec(line);
+    if (!m) continue;
+    const date = `${m[1]}-${m[2]}-${m[3]}`;
+    const merchant = m[4].replace(/\s+/g, ' ').trim();
+    const amount = won(m[5]);
+    if (amount == null || !merchant) continue;
+    if (amount < 0 && /할인/.test(merchant) && last && last.spent_at.startsWith(date) && last.kind === 'spend') {
+      last.discount += -amount;
+      continue;
+    }
+    const plan = String(m[7] || '').split(/\t| {2,}/)[0].trim();
+    const base = `${date}|${merchant}|${amount}`;
+    const n = (seen.get(base) || 0) + 1;
+    seen.set(base, n);
+    last = {
+      source: 'hyundai',
+      source_ref: n > 1 ? `${base}|${n}` : base,
+      spent_at: `${date} 00:00:00`,
+      merchant,
+      amount,
+      discount: 0,
+      kind: amount < 0 ? 'refund' : 'spend',
+      status: 'ok',
+      merchant_type: null,
+      pay_method: /^\d+(개월)?$/.test(plan) ? `할부 ${plan}` : null,
+      billed_on: null,
+    };
+    items.push(last);
   }
   return items;
 }

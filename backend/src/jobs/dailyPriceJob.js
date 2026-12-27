@@ -7,6 +7,7 @@ import { runAudit } from '../services/auditService.js';
 import { runDailyPredictions, runEvaluation } from '../services/competition/harness.js';
 import { refreshLabHistory, summarizeLabHistory } from '../services/scenarioHistory.js';
 import { todayLocal } from '../validation.js';
+import { runRecurringBuys } from '../services/recurringBuys.js';
 
 // 06:30 KST, Tue–Sat: after the US close in both DST regimes (16:00 ET is 05:00 KST on
 // EDT, 06:00 KST on EST), so the run stores settled closes rather than a partial bar for
@@ -144,6 +145,9 @@ export async function runDailyRefresh(reason = 'scheduled') {
     }
     console.log('[cron] Daily refresh done.');
 
+    // Recurring buys need the closes just stored.
+    await runRecurringBuys(today);
+
     // The Strategy Lab reads scenario_history, not prices: top up its indices, real funds,
     // T-bill rate and exchange rates, each from its latest stored day.
     try {
@@ -220,5 +224,6 @@ export function startDailyJob() {
   });
   // Not awaited: the API starts serving while a catch-up run works in the background.
   catchUpIfMissed(task);
-  setInterval(() => catchUpIfMissed(task), CATCH_UP_CHECK_MS);
+  runRecurringBuys();
+  setInterval(() => { catchUpIfMissed(task); runRecurringBuys(); }, CATCH_UP_CHECK_MS);
 }

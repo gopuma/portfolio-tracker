@@ -4,10 +4,10 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectFormat, parseHyundai, parseNaverPay, parseKbRows } from '../src/services/spendingImport.js';
+import { detectFormat, parseNh, parseHyundai, parseNaverPay, parseKbRows } from '../src/services/spendingImport.js';
 import { categorize } from '../src/services/spendingCategories.js';
 
-const HYUNDAI = [
+const NH = [
   '승인일시\t카드번호\t승인번호\t포인트 사용금액\t매출종류\t할부기간',
   '취소일자\t가맹점명\t승인금액\t할인금액\t상품권 사용금액\t요청방식\t청구',
   '(예정)일',
@@ -21,9 +21,10 @@ const HYUNDAI = [
   '튼튼치과의원    990,000    0    0    일반.치과.한의원    ',
 ].join('\n');
 
-test('hyundai: two lines per approval; a cancel date or no billing date keeps it out', () => {
-  assert.equal(detectFormat(HYUNDAI), 'hyundai');
-  const [mc, sb, fuel, dental] = parseHyundai(HYUNDAI);
+test('nh: two lines per approval; a cancel date or no billing date keeps it out', () => {
+  assert.equal(detectFormat(NH), 'nh');
+  assert.ok(parseNh(NH).every(x => x.source === 'nh'));
+  const [mc, sb, fuel, dental] = parseNh(NH);
   assert.deepEqual(
     { ref: mc.source_ref, at: mc.spent_at, merchant: mc.merchant, amount: mc.amount, status: mc.status, type: mc.merchant_type, billed: mc.billed_on },
     { ref: '11110001', at: '2026-03-02 08:36:41', merchant: '한국맥도날드(유) 서울역DT점', amount: 5200, status: 'ok', type: '패스트푸드점', billed: '2026-03-25' }
@@ -32,7 +33,40 @@ test('hyundai: two lines per approval; a cancel date or no billing date keeps it
   assert.equal(fuel.status, 'cancelled');
   assert.equal(fuel.merchant, '(주)한빛에너지 셀프주유소');
   assert.equal(dental.status, 'unbilled');
-  assert.ok(!JSON.stringify(parseHyundai(HYUNDAI)).includes('1234-56'), 'no card number is kept');
+  assert.ok(!JSON.stringify(parseNh(NH)).includes('1234-56'), 'no card number is kept');
+});
+
+const HYUNDAI = [
+  '이용일\t카드번호\t가맹점명\t이용금액\t관계\t할부\t사업자번호',
+  '2026.03.04\t1***-****-****-00*\t동네빵집\t8,000\t본인\t\t\t000-00-00000',
+  '2026.03.04\t1***-****-****-00*\tZERO 할인형 기본 0.7%할인\t-56\t본인\t\t\t000-00-00000',
+  '2026.03.02    1***-****-****-00*    BURGER SHOP                TOKYO    9,100    본인         ',
+  '2026.03.02    1***-****-****-00*    ZERO 할인형 기본 0.7%할인    -64    본인         ',
+  '2026.03.01    1***-****-****-00*    ACME INC. 123456    460,000    본인         ',
+  '2026.03.01    1***-****-****-00*    편의점    2,000    본인         ',
+  '2026.03.01    1***-****-****-00*    편의점    2,000    본인         ',
+  '2026.02.27    1***-****-****-00*    편의점    -2,000    본인         ',
+  '합계        6 건    478,980            ',
+].join('\n');
+
+test('hyundai: one line per item; a discount line folds into the purchase above it', () => {
+  assert.equal(detectFormat(HYUNDAI), 'hyundai');
+  assert.equal(detectFormat(NH), 'nh');
+  const items = parseHyundai(HYUNDAI);
+  assert.equal(items.length, 6);
+  const [bread, burger, acme, cu1, cu2, back] = items;
+  assert.deepEqual(
+    { ref: bread.source_ref, at: bread.spent_at, merchant: bread.merchant, amount: bread.amount, discount: bread.discount, source: bread.source },
+    { ref: '2026-03-04|동네빵집|8000', at: '2026-03-04 00:00:00', merchant: '동네빵집', amount: 8000, discount: 56, source: 'hyundai' }
+  );
+  assert.equal(burger.merchant, 'BURGER SHOP TOKYO');
+  assert.equal(burger.discount, 64);
+  assert.equal(acme.merchant, 'ACME INC. 123456');
+  assert.equal(acme.amount, 460000);
+  assert.notEqual(cu1.source_ref, cu2.source_ref, 'two identical lines on one day are two items');
+  assert.equal(back.kind, 'refund');
+  assert.equal(items.reduce((s, x) => s + x.amount - x.discount, 0), 478980, 'matches the sheet total');
+  assert.ok(!JSON.stringify(items).includes('1***') && !JSON.stringify(items).includes('000-00'), 'no card or business number is kept');
 });
 
 const NAVER = `12.14.
