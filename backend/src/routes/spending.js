@@ -18,7 +18,7 @@ spendingRouter.get('/', async (req, res, next) => {
 });
 
 /**
- * POST /api/spending/import — { text, year? } (a pasted Hyundai Card or Naver Pay statement;
+ * POST /api/spending/import — { text, year? } (a pasted NH Card, Hyundai Card or Naver Pay statement;
  * `year` is the newest Naver Pay line's year) or { xls: base64 } (KB Kookmin Card's .xls).
  * Each transaction is stored once, however often a statement is imported.
  */

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { summarize, brandOf, groupOf, colorOf, COLOR_SLOTS, applySubsidies, companyShare } from '../src/spending.js';
 
-const item = (o) => ({ id: Math.random(), spent_at: '2026-03-02 08:36', merchant: 'X', amount: 1000, discount: 0, kind: 'spend', status: 'ok', category: 'dining', source: 'hyundai', ...o });
+const item = (o) => ({ id: Math.random(), spent_at: '2026-03-02 08:36', merchant: 'X', amount: 1000, discount: 0, kind: 'spend', status: 'ok', category: 'dining', source: 'nh', ...o });
 
 test('summarize: counts ok spending net of discounts and refunds; leaves out cancelled, unbilled and points', () => {
   const s = summarize([

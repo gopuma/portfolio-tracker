@@ -5,7 +5,7 @@
  */
 import { query } from '../db.js';
 import { categorize } from './spendingCategories.js';
-import { detectFormat, parseHyundai, parseNaverPay, parseKbRows } from './spendingImport.js';
+import { detectFormat, parseNh, parseHyundai, parseNaverPay, parseKbRows } from './spendingImport.js';
 import { readXls } from './xlsReader.js';
 import { fixedItems, fixedYears } from './spendingFixed.js';
 import { badRequest } from '../validation.js';
@@ -42,7 +42,7 @@ export async function saveItems(items) {
 }
 
 /**
- * Parse an import request: { text, year? } for a pasted Hyundai Card or Naver Pay statement
+ * Parse an import request: { text, year? } for a pasted NH Card, Hyundai Card or Naver Pay statement
  * (detected), or { xls: base64 } for KB Kookmin Card's .xls. Returns { format, items }.
  */
 export function parseImport({ text, xls, year }) {
@@ -54,12 +54,13 @@ export function parseImport({ text, xls, year }) {
     return { format: 'kb', items };
   }
   const format = detectFormat(text);
+  if (format === 'nh') return { format, items: parseNh(text) };
   if (format === 'hyundai') return { format, items: parseHyundai(text) };
   if (format === 'naverpay') {
     const y = Number(year) || new Date().getFullYear();
     return { format, items: parseNaverPay(text, y) };
   }
-  throw badRequest('Not a statement this page can read. Paste Hyundai Card’s 이용내역 or Naver Pay’s 결제내역, or upload KB Kookmin Card’s .xls.');
+  throw badRequest('Not a statement this page can read. Paste NH Card’s or Hyundai Card’s 이용내역 or Naver Pay’s 결제내역, or upload KB Kookmin Card’s .xls.');
 }
 
 /** The fixed monthly-cost rules (spendingFixed.js), oldest first. */
