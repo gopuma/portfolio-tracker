@@ -216,7 +216,7 @@ export default function FxRateCard({
         {PRESETS.map(p => (
           <button
             key={p.label}
-            className={`btn ${days === p.days ? '' : 'ghost'}`}
+            className={`btn ${days === p.days ? '' : 'ghost'}`} aria-pressed={days === p.days}
             onClick={() => { setDays(p.days); setDraft(String(p.days)); setDraftNote(null); }}
           >
             {t(p.label)}

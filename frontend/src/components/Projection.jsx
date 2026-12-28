@@ -28,13 +28,9 @@ const DEFAULTS = {
   // household's own costs (food, rent, health care) rise faster than the index.
   inflation: '4.0',
   inflationVol: '1.5',
-  cashSpread: '0.5',
-  otherRate: '5.0',         // other assets: a steady return a year, before inflation        // a savings account: a little above inflation
-  // Default return on the invested part: cash's rate plus this much per unit of volatility
-  // (a Sharpe ratio). Long-run equity Sharpe ratios run about 0.25–0.4; the low end is used
-  // because 2000–2026 history, which strong US tech returns lifted, is above what major
-  // managers' long-run forecasts expect from here.
-  sharpe: 0.25,
+  cashSpread: '0.5',         // a savings account: a little above inflation
+  otherRate: '5.0',          // other assets: a steady return a year, before inflation
+  mean: '7.0',               // return on the invested part a year, before inflation
 };
 
 const fmtPctPlain = (n, d = 1) => {
@@ -128,10 +124,7 @@ export default function Projection() {
   const [selected, setSelected] = useState(null); // Set of portfolio ids
   const [other, setOther] = useState(DEFAULTS.other);
   const [model, setModel] = useState('historical');
-  const [mean, setMean] = useState('');
-  // The return follows its default (which moves with inflation and the cash rate) until
-  // it is typed over or set to history.
-  const [meanFollows, setMeanFollows] = useState(true);
+  const [mean, setMean] = useState(DEFAULTS.mean);
   const [vol, setVol] = useState('');
   const [inflation, setInflation] = useState(DEFAULTS.inflation);
   const [inflationVol, setInflationVol] = useState(DEFAULTS.inflationVol);
@@ -149,6 +142,7 @@ export default function Projection() {
   const [running, setRunning] = useState(false);
   const [simErr, setSimErr] = useState(null);
   const workerRef = useRef(null);
+  const busy = useRef(false); // a run is in the worker and not yet answered
   const runId = useRef(0);
   const prevCcy = useRef(ccy);
 
@@ -187,12 +181,8 @@ export default function Projection() {
   const hist = useMemo(() => historyStats(history), [history]);
   const cashRate = (1 + num(inflation) / 100) * (1 + num(cashSpread) / 100) - 1;
 
-  // Return and volatility once the history is in: the default return, history's volatility.
-  const defaultMean = hist ? ((cashRate + DEFAULTS.sharpe * hist.vol) * 100).toFixed(1) : '';
-  const useDefaults = () => { setMeanFollows(true); setVol((hist.vol * 100).toFixed(1)); };
-  useEffect(() => {
-    if (meanFollows && defaultMean !== '') setMean(defaultMean);
-  }, [meanFollows, defaultMean]);
+  // Volatility once the history is in: history's. The return starts at its default.
+  const useDefaults = () => { setMean(DEFAULTS.mean); setVol((hist.vol * 100).toFixed(1)); };
   useEffect(() => {
     if (hist && vol === '') setVol((hist.vol * 100).toFixed(1));
   }, [hist]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -213,21 +203,31 @@ export default function Projection() {
   // The whole balance's expected return: invested part and cash, by weight.
   const blended = investedShare * (num(mean) / 100) + cashShare * cashRate + otherShare * (num(otherRate) / 100);
 
-  // Debounced run in the worker; only the latest request's answer is kept.
+  // Debounced run in the worker. A run still going when a newer one is asked for is out of
+  // date, so its worker is stopped rather than left to finish: otherwise every keystroke's
+  // run queues behind the last and the chart lags by seconds at 100,000 paths.
   useEffect(() => {
     if (!params) return;
-    if (!workerRef.current) {
-      workerRef.current = new Worker(new URL('../projection/worker.js', import.meta.url), { type: 'module' });
-    }
-    const w = workerRef.current;
     const id = ++runId.current;
     const timer = setTimeout(() => {
+      if (busy.current && workerRef.current) { workerRef.current.terminate(); workerRef.current = null; }
+      if (!workerRef.current) {
+        workerRef.current = new Worker(new URL('../projection/worker.js', import.meta.url), { type: 'module' });
+      }
+      const w = workerRef.current;
+      busy.current = true;
       setRunning(true);
       w.onmessage = e => {
         if (e.data.id !== runId.current) return;
+        busy.current = false;
         setRunning(false);
         if (e.data.error) setSimErr(e.data.error);
         else { setResult(e.data.result); setSimErr(null); }
+      };
+      w.onerror = e => {
+        busy.current = false;
+        setRunning(false);
+        setSimErr(e.message || 'The simulation stopped unexpectedly');
       };
       w.postMessage({ id, params });
     }, 250);
@@ -271,7 +271,7 @@ export default function Projection() {
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <span style={dimLabel}>{t('Show in')}</span>
                 {['KRW', 'USD'].map(c => (
-                  <button key={c} className={`btn ${ccy === c ? '' : 'ghost'}`} onClick={() => setCcy(c)}>{c}</button>
+                  <button key={c} className={`btn ${ccy === c ? '' : 'ghost'}`} aria-pressed={ccy === c} onClick={() => setCcy(c)}>{c}</button>
                 ))}
               </div>
             </div>
@@ -306,7 +306,7 @@ export default function Projection() {
               </Field>
               <Field label="Simulations" hint="Number of random paths; more paths make the percentiles steadier">
                 {PATH_OPTIONS.map(n => (
-                  <button key={n} className={`btn ${paths === n ? '' : 'ghost'}`} style={chipStyle} onClick={() => setPaths(n)}>{n.toLocaleString()}</button>
+                  <button key={n} className={`btn ${paths === n ? '' : 'ghost'}`} aria-pressed={paths === n} style={chipStyle} onClick={() => setPaths(n)}>{n.toLocaleString()}</button>
                 ))}
               </Field>
             </div>
@@ -318,7 +318,7 @@ export default function Projection() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <Field label={cashShare > 0 ? 'Rate of return on investments (average per year)' : 'Rate of return (average per year)'}
                   hint={cashShare > 0 ? t('Expected annual return before inflation, in {ccy}, for everything except {ccy} cash', { ccy }) : t('Expected annual return before inflation, in {ccy}', { ccy })}>
-                  <PctInput value={mean} onChange={v => { setMeanFollows(false); setMean(v); }} />
+                  <PctInput value={mean} onChange={setMean} />
                 </Field>
                 <Field label="Volatility (per year)" hint="Standard deviation of annual returns of the investments">
                   <PctInput value={vol} onChange={setVol} min={0} />
@@ -327,11 +327,11 @@ export default function Projection() {
                   <div style={{ fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.5 }}>
                     {t('History of {what}, {from}–{to}:', { what: cashShare > 0 ? t('these investments') : t("today's mix"), from: data.months[0]?.slice(0, 4), to: data.history_to?.slice(0, 4) })}{' '}
                     {t('{mean} average ({compound} compound), {vol} volatility.', { mean: fmtPctPlain(hist.mean), compound: fmtPctPlain(hist.compound), vol: fmtPctPlain(hist.vol) })}
-                    {' '}{t("Default: cash's rate + {k} × volatility, a cautious long-run reward for risk, since that period favoured these holdings.", { k: DEFAULTS.sharpe })}{' '}
+                    {' '}{t('Default: {v}% a year, a cautious long-run return, since that period favoured these holdings.', { v: Number(DEFAULTS.mean) })}{' '}
                     <span style={{ display: 'inline-flex', gap: 6, marginTop: 4 }}>
-                      <button className="btn ghost" style={{ ...chipStyle, padding: '1px 8px' }} onClick={useDefaults}>{t('Default ({v}%)', { v: defaultMean })}</button>
+                      <button className="btn ghost" style={{ ...chipStyle, padding: '1px 8px' }} onClick={useDefaults}>{t('Default ({v}%)', { v: DEFAULTS.mean })}</button>
                       <button className="btn ghost" style={{ ...chipStyle, padding: '1px 8px' }}
-                        onClick={() => { setMeanFollows(false); setMean((hist.mean * 100).toFixed(1)); setVol((hist.vol * 100).toFixed(1)); }}>{t('History ({v}%)', { v: (hist.mean * 100).toFixed(1) })}</button>
+                        onClick={() => { setMean((hist.mean * 100).toFixed(1)); setVol((hist.vol * 100).toFixed(1)); }}>{t('History ({v}%)', { v: (hist.mean * 100).toFixed(1) })}</button>
                     </span>
                   </div>
                 )}
@@ -350,7 +350,7 @@ export default function Projection() {
                 )}
                 <Field label="Return model">
                   {MODELS.map(m => (
-                    <button key={m.key} className={`btn ${model === m.key ? '' : 'ghost'}`} style={chipStyle} title={t(m.hint)} onClick={() => setModel(m.key)}>{t(m.label)}</button>
+                    <button key={m.key} className={`btn ${model === m.key ? '' : 'ghost'}`} aria-pressed={model === m.key} style={chipStyle} title={t(m.hint)} onClick={() => setModel(m.key)}>{t(m.label)}</button>
                   ))}
                 </Field>
               </div>
@@ -365,7 +365,7 @@ export default function Projection() {
                 <Field label="Pension / other income per year (today's money)" hint="Raised with inflation each year, like spending">
                   <MoneyInput value={income} onChange={setIncome} ccy={ccy} />
                 </Field>
-                <Field label="Income starts after">
+                <Field label="Pension / other income starts after">
                   <input type="number" min={0} max={60} value={incomeStart} onChange={e => setIncomeStart(e.target.value)} style={inputStyle} />
                   <span style={dimLabel}>{t('years')}{income > 0 ? ` · ${perMonth(income)}` : ''}</span>
                 </Field>
@@ -374,7 +374,7 @@ export default function Projection() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <Field label="Spending rule">
                   {STRATEGIES.map(s => (
-                    <button key={s.key} className={`btn ${strategy === s.key ? '' : 'ghost'}`} style={chipStyle} title={t(s.hint)} onClick={() => setStrategy(s.key)}>{t(s.label)}</button>
+                    <button key={s.key} className={`btn ${strategy === s.key ? '' : 'ghost'}`} aria-pressed={strategy === s.key} style={chipStyle} title={t(s.hint)} onClick={() => setStrategy(s.key)}>{t(s.label)}</button>
                   ))}
                 </Field>
                 <Field label={strategy === 'fixed' ? 'Inflation-adjusted spending per year (today\'s money)' : 'First-year spending'}>
@@ -429,7 +429,7 @@ export default function Projection() {
                     <span style={{ ...dimLabel, fontSize: 11 }}>{t('{n} paths', { n: result.paths.toLocaleString() })} · {(result.ms / 1000).toFixed(1)}s</span>
                     <button className="btn ghost" style={chipStyle} title={t('Run again with new random numbers')} onClick={() => setSeed(s => s + 1)}>{t('Re-run')}</button>
                     {[['real', "Today's money"], ['nominal', 'Future money']].map(([k, label]) => (
-                      <button key={k} className={`btn ${view === k ? '' : 'ghost'}`} style={chipStyle} onClick={() => setView(k)}>{t(label)}</button>
+                      <button key={k} className={`btn ${view === k ? '' : 'ghost'}`} aria-pressed={view === k} style={chipStyle} onClick={() => setView(k)}>{t(label)}</button>
                     ))}
                   </div>
                 </div>

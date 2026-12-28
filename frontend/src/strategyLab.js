@@ -100,7 +100,7 @@ export function buildMarket(indexRows, rateRows, { div, funds }, cpiRows = null)
  * The baseline's growth on each market day (US prices plus `real` a year), worked out once
  * per market and rate: the every-start-month sections run thousands of plans over the same days.
  */
-function baseGrowth(m, real) {
+export function baseGrowth(m, real) {
   m.baseGrowthCache ||= new Map();
   let g = m.baseGrowthCache.get(real);
   if (!g) {
@@ -113,7 +113,7 @@ function baseGrowth(m, real) {
   return g;
 }
 
-const periodKey = (date, period) => {
+export const periodKey = (date, period) => {
   const m = +date.slice(5, 7);
   if (period === 'M') return date.slice(0, 7);
   if (period === 'Q') return `${date.slice(0, 4)}Q${Math.ceil(m / 3)}`;

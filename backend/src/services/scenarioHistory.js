@@ -69,13 +69,38 @@ export async function upsertHistory(series, rows) {
   return written;
 }
 
+/** The series holding a symbol's dividend yields (see dividendYields). */
+export const divSeries = symbol => `DIV:${symbol}`;
+/** The series holding a symbol's splits: the ratio (new shares per old) on the day it took effect. */
+export const splitSeries = symbol => `SPLIT:${symbol}`;
+
+/**
+ * Each dividend as a share of the price it was paid on: [{ date: ex-date, value: amount ÷
+ * the close of the trading day before }]. Yahoo's close and dividend amounts are both
+ * split-adjusted (not dividend-adjusted), so the ratio holds across splits. A dividend with
+ * no earlier close in the window is left out.
+ */
+export function dividendYields(bars, dividends) {
+  const out = [];
+  let k = 0, prev = null;
+  for (const d of dividends) {
+    while (k < bars.length && bars[k].trade_date < d.ex_date) { if (Number(bars[k].close_px) > 0) prev = Number(bars[k].close_px); k++; }
+    if (prev > 0 && d.amount > 0) out.push({ date: d.ex_date, value: Number((d.amount / prev).toFixed(8)) });
+  }
+  return out;
+}
+
 /**
  * Fetch `days` of a Yahoo symbol's adjusted closes and store them, first rescaling the
  * rows stored before the fetched window when Yahoo has re-based the series since (see
- * rebaseFactor). Returns { rows, rebased } (rebased: the factor applied, or null).
+ * rebaseFactor). Its dividends in the window go to `DIV:<symbol>` as yields (see
+ * dividendYields) and its splits to `SPLIT:<symbol>`; the first time, a 0 on the first day
+ * marks each of those series as loaded, so a fund that pays nothing (or never split) isn't
+ * fetched again for them. Returns { rows, rebased } (rebased:
+ * the factor applied, or null).
  */
 export async function loadYahooHistory(symbol, days) {
-  const { bars } = await fetchDailyBars(symbol, days);
+  const { bars, dividends = [], splits = [] } = await fetchDailyBars(symbol, days);
   const rows = bars
     .map(b => ({ date: b.trade_date, value: Number(b.adj_close ?? b.close_px) }))
     .filter(r => r.date >= HISTORY_FROM && Number.isFinite(r.value) && r.value > 0);
@@ -94,6 +119,14 @@ export async function loadYahooHistory(symbol, days) {
       [rebased, symbol, rows[0].date]
     );
   }
+  const yields = dividendYields(bars, dividends).filter(r => r.date >= HISTORY_FROM);
+  const [marked] = await query('SELECT 1 AS x FROM scenario_history WHERE series = ? LIMIT 1', [divSeries(symbol)]);
+  if (!marked) yields.unshift({ date: rows[0].date, value: 0 });
+  if (yields.length) await upsertHistory(divSeries(symbol), yields);
+  const ratios = splits.filter(x => x.split_date >= HISTORY_FROM).map(x => ({ date: x.split_date, value: Number(x.ratio.toFixed(8)) }));
+  const [splitMarked] = await query('SELECT 1 AS x FROM scenario_history WHERE series = ? LIMIT 1', [splitSeries(symbol)]);
+  if (!splitMarked) ratios.unshift({ date: rows[0].date, value: 0 });
+  if (ratios.length) await upsertHistory(splitSeries(symbol), ratios);
   return { rows: await upsertHistory(symbol, rows), rebased };
 }
 

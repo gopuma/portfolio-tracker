@@ -281,12 +281,12 @@ function HypotheticalShock() {
           <div key={g.kind} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
             <span style={{ ...dimLabel, width: 56 }}>{t(g.label)}</span>
             {SCENARIOS.filter(s => s.kind === g.kind).map(s => (
-              <button key={s.key} className={`btn ${scenario === s.key ? '' : 'ghost'}`} onClick={() => applyScenario(s)} title={t(s.note)}>
+              <button key={s.key} className={`btn ${scenario === s.key ? '' : 'ghost'}`} aria-pressed={scenario === s.key} onClick={() => applyScenario(s)} title={t(s.note)}>
                 {t(s.label)} <span className={scenario === s.key ? '' : s.change < 0 ? 'down' : 'up'} style={{ opacity: 0.9 }}>{fmtChange(s.change)}</span>
               </button>
             ))}
             {g.kind === 'crypto' && (
-              <button className={`btn ${scenario === 'custom' ? '' : 'ghost'}`} onClick={() => setScenario('custom')}>{t('Custom')}</button>
+              <button className={`btn ${scenario === 'custom' ? '' : 'ghost'}`} aria-pressed={scenario === 'custom'} onClick={() => setScenario('custom')}>{t('Custom')}</button>
             )}
           </div>
         ))}
@@ -312,7 +312,7 @@ function HypotheticalShock() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
           <span style={dimLabel}>{t('Index')}</span>
           {(data?.us_indexes || [{ symbol: '^GSPC', name: 'S&P 500' }, { symbol: '^IXIC', name: 'NASDAQ Composite' }, { symbol: CRYPTO_INDEX, name: 'Bitcoin' }]).map(i => (
-            <button key={i.symbol} className={`btn ${usIndex === i.symbol ? '' : 'ghost'}`} onClick={() => editCustom(setUsIndex)(i.symbol)}>{t(i.name)}</button>
+            <button key={i.symbol} className={`btn ${usIndex === i.symbol ? '' : 'ghost'}`} aria-pressed={usIndex === i.symbol} onClick={() => editCustom(setUsIndex)(i.symbol)}>{t(i.name)}</button>
           ))}
 
           <span style={{ ...dimLabel, marginLeft: 12 }}>{t('Duration')}</span>
@@ -327,11 +327,11 @@ function HypotheticalShock() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
           <span style={dimLabel}>{t('Beta from weekly returns over')}</span>
           {LOOKBACKS.map(l => (
-            <button key={l.label} className={`btn ${lookback === l.days ? '' : 'ghost'}`} onClick={() => setLookback(l.days)}>{t(l.label)}</button>
+            <button key={l.label} className={`btn ${lookback === l.days ? '' : 'ghost'}`} aria-pressed={lookback === l.days} onClick={() => setLookback(l.days)}>{t(l.label)}</button>
           ))}
           <span style={{ ...dimLabel, marginLeft: 12 }}>{t('Show in')}</span>
           {['USD', 'KRW'].map(c => (
-            <button key={c} className={`btn ${ccy === c ? '' : 'ghost'}`} onClick={() => setCcy(c)}>{c}</button>
+            <button key={c} className={`btn ${ccy === c ? '' : 'ghost'}`} aria-pressed={ccy === c} onClick={() => setCcy(c)}>{c}</button>
           ))}
         </div>
 

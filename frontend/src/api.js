@@ -96,6 +96,8 @@ export const api = {
   portfolioYearHistory: (id)             => get(`/portfolios/${id}/year-history`),
   portfolioDividends: (id)               => get(`/portfolios/${id}/dividends`),
   strategyLabHistory: ()                 => get('/strategy-lab/history'),
+  // Adjusted-close history for any tickers (loaded from Yahoo the first time), for the Portfolio tab.
+  strategyLabTickers: (symbols)          => get(`/strategy-lab/tickers?symbols=${encodeURIComponent(symbols.join(','))}`),
   // backfillFrom ('YYYY-MM-DD') prepends hypothetical periods from that date to the first
   // recorded trade, holding the opening position constant. Read-only: nothing is stored.
   portfolioValueHistory: (id, granularity, currency, backfillFrom, includeCash) => {

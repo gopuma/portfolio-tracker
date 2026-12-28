@@ -14,6 +14,7 @@ import Projection from './components/Projection.jsx';
 import Spending from './components/Spending.jsx';
 import { t, LanguageToggle } from './i18n.jsx';
 import { ThemeToggle } from './theme.jsx';
+import { SeasonToggle, SeasonLayer, useSeason } from './components/Season.jsx';
 
 /**
  * Open every page at its top. The router keeps the window's scroll position across pages, so
@@ -31,6 +32,7 @@ export default function App() {
   const linkClass = ({ isActive }) => (isActive ? 'active' : '');
   // The menu is sticky (styles.css): publish its height for whatever sticks below it.
   const header = useRef(null);
+  const [season, setSeason] = useSeason();
   useEffect(() => {
     const el = header.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
@@ -74,8 +76,10 @@ export default function App() {
           </nav>
           <LanguageToggle />
           <ThemeToggle />
+          <SeasonToggle state={season} onChange={setSeason} />
         </div>
       </header>
+      <SeasonLayer state={season} />
 
       <ScrollToTop />
       <Routes>

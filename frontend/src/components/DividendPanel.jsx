@@ -19,7 +19,7 @@ function fmtPct(n, d = 2) {
   if (n == null || isNaN(n)) return '–';
   return `${(Number(n) * 100).toFixed(d)}%`;
 }
-function fmtDate(ymd) {
+export function fmtDate(ymd) {
   const [y, m, d] = (ymd || '').split('-').map(Number);
   if (!y) return '–';
   return new Date(y, m - 1, d).toLocaleDateString(locale(), { year: 'numeric', month: 'short', day: 'numeric' });

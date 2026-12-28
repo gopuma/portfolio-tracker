@@ -262,6 +262,29 @@ export function computePortfolio(rows, base, fx) {
   };
 }
 
+/**
+ * The first purchase and the money behind the Inception figure, for its annualized
+ * (money-weighted) return: every securities buy (money in) and sale (money out), summed by
+ * date, in the base currency at today's exchange rates like the Inception card itself, so
+ * the two agree on currency. Symbols held but not valued are left out, as they are from the
+ * card's totals. Cash rows are not purchases. Returns { first_date, flows: [[date, amount]] }.
+ */
+export function inceptionFlows(txns, base, fx, skipSymbols = []) {
+  const skip = new Set(skipSymbols);
+  const byDate = new Map();
+  let first = null;
+  for (const x of txns) {
+    if (isCash(x.symbol) || (x.side !== 'buy' && x.side !== 'sell')) continue;
+    if (x.side === 'buy' && (first == null || x.trade_date < first)) first = x.trade_date;
+    if (skip.has(x.symbol)) continue;
+    const amt = convert(Number(x.shares) * Number(x.price), x.currency, base, fx);
+    if (amt == null) continue;
+    byDate.set(x.trade_date, (byDate.get(x.trade_date) || 0) + (x.side === 'buy' ? amt : -amt));
+  }
+  const flows = [...byDate.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([d, v]) => [d, Math.round(v * 100) / 100]);
+  return { first_date: first, flows };
+}
+
 // Walk every priced trading day from the first holding change onward, reconstructing
 // the holdings in effect that day from the change log and valuing them at that day's
 // close (converted to base at that day's FX). Shared by the daily and monthly views.
@@ -692,11 +715,12 @@ portfoliosRouter.get('/:id', async (req, res, next) => {
     const fx = await getFxRates();
     const holdingRows = await loadHoldings(p.id);
     const { holdings, totals } = computePortfolio(holdingRows, p.base_currency, fx);
+    const inception = inceptionFlows(await loadTransactions(p.id), p.base_currency, fx, totals.unvalued.map(u => u.symbol));
     // Both rates go to the client so it can mirror the same conversions locally.
     res.json({
       ...p, max_holdings: MAX_HOLDINGS,
       krw_per_usd: fx.krwPerUsd, krw_per_jpy: fx.krwPerJpy,
-      holdings, totals,
+      holdings, totals, inception,
     });
   } catch (e) { next(e); }
 });

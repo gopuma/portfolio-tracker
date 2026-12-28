@@ -59,7 +59,7 @@ export default function MptPanel({ symbols, currentWeights, title = 'Optimal Por
         {/* Stays right-aligned when the row wraps under the heading. */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginLeft: 'auto', justifyContent: 'flex-end' }}>
           {PRESETS.map(p => (
-            <button key={p.label} className={`btn ${days === p.days ? '' : 'ghost'}`} onClick={() => setDays(p.days)}>{t(p.label)}</button>
+            <button key={p.label} className={`btn ${days === p.days ? '' : 'ghost'}`} aria-pressed={days === p.days} onClick={() => setDays(p.days)}>{t(p.label)}</button>
           ))}
           <span style={{ fontSize: 12, color: 'var(--text-dim)', marginLeft: 6 }}>{t('Risk-free')}</span>
           <input type="number" step={0.5} min={0} max={20} value={(rf * 100).toString()}

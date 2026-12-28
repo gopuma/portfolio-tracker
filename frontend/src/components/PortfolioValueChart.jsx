@@ -699,7 +699,7 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
           {PRESETS.map(p => (
             <button
               key={p.label}
-              className={`btn ${rangeMonths === p.months ? '' : 'ghost'}`}
+              className={`btn ${rangeMonths === p.months ? '' : 'ghost'}`} aria-pressed={rangeMonths === p.months}
               onClick={() => { setRangeMonths(p.months); setDraft(p.months == null ? '' : String(p.months)); }}
             >
               {t(p.label)}
@@ -748,13 +748,13 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
                       the buttons read as the current state and not just as two actions. */}
                   <div style={{ display: 'flex', gap: 6, padding: '2px 4px 6px' }}>
                     <button
-                      className={`btn ${allOn ? '' : 'ghost'}`} style={{ flex: 1 }}
+                      className={`btn ${allOn ? '' : 'ghost'}`} aria-pressed={allOn} style={{ flex: 1 }}
                       onClick={() => setPicked(null)}
                     >
                       {t('All')}
                     </button>
                     <button
-                      className={`btn ${noneOn ? '' : 'ghost'}`} style={{ flex: 1 }}
+                      className={`btn ${noneOn ? '' : 'ghost'}`} aria-pressed={noneOn} style={{ flex: 1 }}
                       onClick={() => setPicked(new Set())}
                     >
                       {t('None')}
@@ -788,7 +788,7 @@ export default function PortfolioValueChart({ portfolioId, base, reloadKey }) {
           </div>
           {/* FX rate: on-bar figure + overlay line on the right axis. */}
           <button
-            className={`btn ${showFx ? '' : 'ghost'}`}
+            className={`btn ${showFx ? '' : 'ghost'}`} aria-pressed={showFx}
             style={{ marginLeft: 4 }}
             disabled={shares}
             onClick={() => setShowFx(v => !v)}

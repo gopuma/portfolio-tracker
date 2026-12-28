@@ -206,7 +206,7 @@ export default function InstrumentDetail() {
             {PRESETS.map(p => (
               <button
                 key={p.label}
-                className={`btn ${days === p.days ? '' : 'ghost'}`}
+                className={`btn ${days === p.days ? '' : 'ghost'}`} aria-pressed={days === p.days}
                 onClick={() => { setDays(p.days); setDraft(String(p.days)); }}
               >
                 {t(p.label)}
@@ -241,7 +241,7 @@ export default function InstrumentDetail() {
             {INDICATOR_PERIODS.map(p => (
               <button
                 key={p}
-                className={`btn ${emaOn[p] ? '' : 'ghost'}`}
+                className={`btn ${emaOn[p] ? '' : 'ghost'}`} aria-pressed={emaOn[p]}
                 onClick={() => setEmaOn(s => ({ ...s, [p]: !s[p] }))}
               >
                 {p}
@@ -253,7 +253,7 @@ export default function InstrumentDetail() {
             {INDICATOR_PERIODS.map(p => (
               <button
                 key={p}
-                className={`btn ${bbPeriod === p ? '' : 'ghost'}`}
+                className={`btn ${bbPeriod === p ? '' : 'ghost'}`} aria-pressed={bbPeriod === p}
                 onClick={() => setBbPeriod(cur => (cur === p ? null : p))}
               >
                 {p}

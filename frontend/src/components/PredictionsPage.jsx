@@ -134,7 +134,7 @@ export default function PredictionsPage() {
               {symbols.map(s => <option key={s.symbol} value={s.symbol}>{s.name} ({s.symbol})</option>)}
             </select>
             {HORIZONS.map(h => (
-              <button key={h.days} className={`btn ${horizon === h.days ? '' : 'ghost'}`} onClick={() => setHorizon(h.days)}>
+              <button key={h.days} className={`btn ${horizon === h.days ? '' : 'ghost'}`} aria-pressed={horizon === h.days} onClick={() => setHorizon(h.days)}>
                 {t(h.label)}
               </button>
             ))}
