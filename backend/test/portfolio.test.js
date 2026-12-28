@@ -180,3 +180,19 @@ test('USD, KRW and JPY cash roll up together in one base', () => {
   assert.equal(totals.market_value, 265000);
   assert.equal(totals.cash_value, 265000);
 });
+
+test('inception flows: first buy date, buys in and sales out by date at today’s rates, cash left out', async () => {
+  const { inceptionFlows } = await import('../src/routes/portfolios.js');
+  const fx = { krwPerUsd: 1000, krwPerJpy: 10 };
+  const txns = [
+    { symbol: 'CASH:USD', side: 'deposit', shares: 500, price: 1, currency: 'USD', trade_date: '2020-01-01' },
+    { symbol: 'AAA', side: 'buy', shares: 2, price: 50, currency: 'USD', trade_date: '2021-03-01' },
+    { symbol: 'BBB', side: 'buy', shares: 10, price: 5000, currency: 'KRW', trade_date: '2021-03-01' },
+    { symbol: 'AAA', side: 'sell', shares: 1, price: 80, currency: 'USD', trade_date: '2022-05-02' },
+    { symbol: 'ZZZ', side: 'buy', shares: 1, price: 999, currency: 'USD', trade_date: '2020-06-01' },
+  ];
+  const { first_date, flows } = inceptionFlows(txns, 'USD', fx, ['ZZZ']);
+  assert.equal(first_date, '2020-06-01', 'the first purchase, even of a holding not valued');
+  assert.deepEqual(flows, [['2021-03-01', 150], ['2022-05-02', -80]], '₩50,000 is $50 at 1,000; ZZZ is not valued, so out');
+  assert.deepEqual(inceptionFlows([], 'USD', fx), { first_date: null, flows: [] });
+});

@@ -87,7 +87,7 @@ export default function YearReview({ portfolioId, portfolioName, base, initial, 
           {(initial.years || [initial.year]).map(y => <option key={y} value={y}>{y}</option>)}
         </select>
         {ccys.length > 1 && ccys.map(c => (
-          <button key={c} className={`btn ${c === shown ? '' : 'ghost'} dr-chip`} onClick={() => setView(c)}>{c}</button>
+          <button key={c} className={`btn ${c === shown ? '' : 'ghost'} dr-chip`} aria-pressed={c === shown} onClick={() => setView(c)}>{c}</button>
         ))}
         {!page && (
           <button className="btn ghost dr-chip dr-toggle" onClick={() => setOpen(o => !o)} aria-expanded={open}>

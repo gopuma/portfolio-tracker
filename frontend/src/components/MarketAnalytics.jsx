@@ -232,7 +232,7 @@ export default function MarketAnalytics({ instruments, reload }) {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {PRESETS.map(p => (
-            <button key={p.label} className={`btn ${days === p.days ? '' : 'ghost'}`} onClick={() => { setDays(p.days); setDraft(String(p.days)); }}>{p.label}</button>
+            <button key={p.label} className={`btn ${days === p.days ? '' : 'ghost'}`} aria-pressed={days === p.days} onClick={() => { setDays(p.days); setDraft(String(p.days)); }}>{p.label}</button>
           ))}
           <input type="number" min={1} max={MAX_DAYS} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') applyDraft(); }} style={inputStyle} />
           <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>days</span>
@@ -274,7 +274,7 @@ export default function MarketAnalytics({ instruments, reload }) {
         <h3 style={{ margin: 0 }}>Correlation Matrix <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(daily returns)</span></h3>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {CORR_PRESETS.map(p => (
-            <button key={p.label} className={`btn ${corrDays === p.days ? '' : 'ghost'}`} onClick={() => setCorrDays(p.days)}>{p.label}</button>
+            <button key={p.label} className={`btn ${corrDays === p.days ? '' : 'ghost'}`} aria-pressed={corrDays === p.days} onClick={() => setCorrDays(p.days)}>{p.label}</button>
           ))}
         </div>
       </div>

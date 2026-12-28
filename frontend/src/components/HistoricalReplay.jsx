@@ -174,7 +174,7 @@ export default function HistoricalReplay() {
           <div key={g.kind} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
             <span style={{ ...dimLabel, width: 56 }}>{t(g.label)}</span>
             {events.filter(e => (e.group || e.kind) === g.kind).map(e => (
-              <button key={e.key} className={`btn ${eventKey === e.key ? '' : 'ghost'}`} title={t(e.note)} onClick={() => setEventKey(e.key)}>
+              <button key={e.key} className={`btn ${eventKey === e.key ? '' : 'ghost'}`} aria-pressed={eventKey === e.key} title={t(e.note)} onClick={() => setEventKey(e.key)}>
                 {t(e.label)}{e.group && <span className={eventKey === e.key ? '' : e.kind === 'crash' ? 'down' : 'up'} style={{ opacity: 0.9 }}> {e.kind === 'crash' ? '↓' : '↑'}</span>}
               </button>
             ))}
@@ -184,11 +184,11 @@ export default function HistoricalReplay() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
           <span style={dimLabel}>{t('Replay with')}</span>
           {BASES.map(b => (
-            <button key={b.key} className={`btn ${basis === b.key ? '' : 'ghost'}`} title={t(b.hint)} onClick={() => setBasis(b.key)}>{t(b.label)}</button>
+            <button key={b.key} className={`btn ${basis === b.key ? '' : 'ghost'}`} aria-pressed={basis === b.key} title={t(b.hint)} onClick={() => setBasis(b.key)}>{t(b.label)}</button>
           ))}
           <span style={{ ...dimLabel, marginLeft: 12 }}>{t('Show in')}</span>
           {['USD', 'KRW'].map(c => (
-            <button key={c} className={`btn ${ccy === c ? '' : 'ghost'}`} onClick={() => setCcy(c)}>{c}</button>
+            <button key={c} className={`btn ${ccy === c ? '' : 'ghost'}`} aria-pressed={ccy === c} onClick={() => setCcy(c)}>{c}</button>
           ))}
         </div>
 

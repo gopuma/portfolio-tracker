@@ -15,7 +15,8 @@ export const DIMMED_OPACITY = 0.35;
 export const tooltipStyle = { background: 'var(--panel)', border: '1px solid var(--border)', fontSize: 12 };
 export const inputStyle = { width: 72, background: 'var(--panel-2)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '6px 8px', fontSize: 13, fontVariantNumeric: 'tabular-nums' };
 export const dimLabel = { fontSize: 12, color: 'var(--text-dim)' };
-export const chipStyle = { padding: '3px 10px', fontSize: 12 };
+// Choice buttons take the app-wide size from styles.css (.btn[aria-pressed]).
+export const chipStyle = {};
 
 export function fmtPct(n, d = 1) {
   if (n == null || isNaN(n)) return '–';

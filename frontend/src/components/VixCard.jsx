@@ -103,7 +103,7 @@ export default function VixCard({ reloadKey = 0 }) {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {PRESETS.map(p => (
-            <button key={p.label} className={`btn ${days === p.days ? '' : 'ghost'}`} onClick={() => { setDays(p.days); setDraft(String(p.days)); }}
+            <button key={p.label} className={`btn ${days === p.days ? '' : 'ghost'}`} aria-pressed={days === p.days} onClick={() => { setDays(p.days); setDraft(String(p.days)); }}
               title={p.label === 'Max' ? t('All available history') : undefined}>
               {t(p.label)}
             </button>

@@ -91,7 +91,7 @@ export default function IndexHistory({ symbol, label, unit, onClose }) {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {presets.map(p => (
-            <button key={p.label} className={`btn ${active === p.days ? '' : 'ghost'}`} onClick={() => setDays(p.days)}
+            <button key={p.label} className={`btn ${active === p.days ? '' : 'ghost'}`} aria-pressed={active === p.days} onClick={() => setDays(p.days)}
               title={p.days == null && first ? t('All history, from {date}', { date: fmtDate(first) }) : undefined}>
               {t(p.label)}
             </button>

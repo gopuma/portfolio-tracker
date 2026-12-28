@@ -1,4 +1,5 @@
 import { Component, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import {
   ComposedChart, LineChart, AreaChart, BarChart, Line, Area, Bar, Brush, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer,
   CartesianGrid, ReferenceArea, ReferenceLine, LabelList,
@@ -8,11 +9,15 @@ import { t, isKo } from '../i18n.jsx';
 import {
   INDEXES, RATE_SERIES, CPI_SERIES, REAL_RATE, KR_TAX, buildMarket, mixPath, runPlan, windowsMonths, ymAdd, monthDiff, summarize, regimes, sampleDays, growthStats,
 } from '../strategyLab.js';
+import {
+  LabControls, LabTitle, PERIODS, HORIZONS, MIN_MONTHS, FEES, USDKRW_FALLBACK, planCosts, costDeps, LEV_COLOR, FLOOR, fmtX, fmtPct, fmtMoney, ym, amounts, totalPaid, fmtLength, clampYm, resolveRange, planText, useLater, Seg, MonthInput, AmountInput, Legend, byValue,
+} from './labShared.jsx';
+import PortfolioLab, { PORTFOLIO_KEY } from './PortfolioLab.jsx';
 import PlanMood from './PlanMood.jsx'; // "How it felt along the way" under the plan chart
 import ResizableHeight from './ResizableHeight.jsx'; // drag a chart taller, up to 2×
 
 /**
- * Strategy Lab: what saving monthly into a leveraged index fund would have done, keeping
+ * Strategy Lab, in two tabs. Leverage (this file): what saving monthly into a leveraged index fund would have done, keeping
  * part of the money in cash (T-bills) and rebalancing back to a fixed split — replayed on
  * every start month since 1985. The engine is in strategyLab.js; the history comes from
  * /api/strategy-lab/history.
@@ -53,97 +58,9 @@ function readSettings() {
 }
 const saveSettings = s => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* per-viewer convenience */ } };
 
-const PERIODS = [['M', 'Monthly'], ['Q', 'Quarterly'], ['Y', 'Yearly'], ['none', 'Never']];
-const HORIZONS = [5, 10, 15, 20];
-const MIN_MONTHS = 6; // the shortest date range: six months
 const SHARES = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
-// Broker commission on each buy and sell of a US fund, in %: 0.25% is Korean brokers'
-// standard rate for US stocks, 0.07% and 0.1% are common discounted rates.
-const FEES = [0, 0.07, 0.1, 0.25];
-const USDKRW_FALLBACK = 1400; // only if the history has no exchange rate
-/**
- * The costs every plan run pays: the commission as a fraction, and Korea's tax on gains
- * with its ₩2.5M allowance in the plan's currency (at the latest exchange rate for dollars).
- */
-function planCosts(s, usdkrw) {
-  const fx = usdkrw > 0 ? usdkrw : USDKRW_FALLBACK;
-  return {
-    fee: s.fee / 100,
-    tax: s.tax ? { rate: KR_TAX.rate, allowance: s.ccy === 'KRW' ? KR_TAX.allowanceKrw : KR_TAX.allowanceKrw / fx } : null,
-  };
-}
-// The parts of a plan that change its results, for memo dependencies.
-const costDeps = plan => [plan.fee, plan.tax ? plan.tax.allowance : null];
-const LEV_COLOR = { 1: 'var(--lab-1x)', 2: 'var(--lab-2x)', 3: 'var(--lab-3x)', mix: 'var(--lab-mix)' };
-const FLOOR = 1e-3; // charts stop at −99.9%; the numbers say how much further it fell
-
-// ---- formatting --------------------------------------------------------------------------
-const fmtX = m => (m == null || !isFinite(m) ? '–' : `${m >= 100 ? m.toFixed(0) : m >= 10 ? m.toFixed(1) : m >= 0.01 ? m.toFixed(2) : m.toPrecision(1)}×`);
-function fmtPct(x, d = 0) {
-  if (x == null || !isFinite(x)) return '–';
-  const p = x * 100;
-  const digits = p <= -99 && p > -100 ? 2 : Math.abs(p) >= 1000 ? 0 : d;
-  return `${p > 0 ? '+' : ''}${p.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
-}
-function fmtMoney(v, ccy) {
-  if (v == null || !isFinite(v)) return '–';
-  const sym = ccy === 'KRW' ? '₩' : '$';
-  const a = Math.abs(v);
-  const [n, u] = a >= 1e9 ? [v / 1e9, 'B'] : a >= 1e6 ? [v / 1e6, 'M'] : a >= 1e3 ? [v / 1e3, 'K'] : [v, ''];
-  return `${v < 0 ? '−' : ''}${sym}${Math.abs(n).toLocaleString(undefined, { maximumFractionDigits: u ? 1 : 0 })}${u}`;
-}
-const ym = d => d.slice(0, 7);
-const amounts = s => ({ initial: Math.max(0, Number(s.initial) || 0), amount: Math.max(0, Number(s.amount) || 0) });
-// Total invested over a plan `months` long: with an initial sum the monthly amounts start
-// the month after.
-function totalPaid(s, months) {
-  const { initial, amount } = amounts(s);
-  return initial > 0 ? initial + amount * (months - 1) : amount * months;
-}
-function fmtLength(months) {
-  const y = Math.floor(months / 12), mo = months % 12;
-  if (y === 1) return mo ? t('1 year {m} months', { m: mo }) : t('1 year');
-  if (!mo) return t('{n} years', { n: y });
-  if (!y) return t('{n} months', { n: mo });
-  return t('{y} years {m} months', { y, m: mo });
-}
-const clampYm = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-/**
- * The date range in force for this index: { start, end, months, today, first, last, maxStart }.
- * Months are 'YYYY-MM'; `end` 'today' means the latest month there is data for. The range
- * is at least MIN_MONTHS long and inside the history.
- */
-function resolveRange(m, s) {
-  const first = ym(m.d[0]), last = ym(m.d[m.n - 1]);
-  const maxStart = ymAdd(last, -(MIN_MONTHS - 1));
-  const start = clampYm(s.start || DEFAULTS.start, first, maxStart);
-  const today = !s.end || s.end === 'today';
-  const end = today ? last : clampYm(s.end, ymAdd(start, MIN_MONTHS - 1), last);
-  return { start, end, today: today || end === last, months: monthDiff(start, end) + 1, first, last, maxStart };
-}
-function planText(s) {
-  const { initial, amount } = amounts(s), money = v => fmtMoney(v, s.ccy);
-  if (initial > 0 && amount > 0) return t('{initial} at the start, then {monthly} a month', { initial: money(initial), monthly: money(amount) });
-  if (initial > 0) return t('{initial} invested once at the start', { initial: money(initial) });
-  return t('{monthly} a month', { monthly: money(amount) });
-}
 // A phase's dates: months, or days when it starts and ends in the same month.
 const span = (m, s) => (ym(m.d[s.a]) === ym(m.d[s.b]) ? `${m.d[s.a]} → ${m.d[s.b].slice(5)}` : `${ym(m.d[s.a])} → ${ym(m.d[s.b])}`);
-
-// Run a heavy calculation after the page paints, so the controls stay responsive. `value`
-// is only ever the result for the current inputs: while a new one is being worked out it
-// is null (and `stale` holds the previous result), so a panel never mixes the start months
-// of one index or horizon with results computed for another.
-function useLater(fn, deps) {
-  const [state, setState] = useState({ value: null, deps: null });
-  useEffect(() => {
-    let off = false;
-    const id = setTimeout(() => { const value = fn(); if (!off) setState({ value, deps }); }, 20);
-    return () => { off = true; clearTimeout(id); };
-  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
-  const fresh = state.deps != null && state.deps.length === deps.length && state.deps.every((d, i) => Object.is(d, deps[i]));
-  return { value: fresh ? state.value : null, stale: state.value, busy: !fresh };
-}
 
 /**
  * If anything on the page throws, show what happened and a way out instead of a blank page:
@@ -156,7 +73,7 @@ class LabErrorBoundary extends Component {
   render() {
     if (!this.state.error) return this.props.children;
     const reset = () => {
-      try { localStorage.removeItem(SETTINGS_KEY); } catch { /* nothing saved to clear */ }
+      try { localStorage.removeItem(SETTINGS_KEY); localStorage.removeItem(PORTFOLIO_KEY); } catch { /* nothing saved to clear */ }
       this.setState({ error: null });
     };
     return (
@@ -169,11 +86,22 @@ class LabErrorBoundary extends Component {
   }
 }
 
+// The tab is in the address (?tab=portfolio), so a link or a reload keeps it.
 export default function StrategyLab() {
-  return <LabErrorBoundary><StrategyLabPage /></LabErrorBoundary>;
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'portfolio' ? 'portfolio' : 'leverage';
+  const tabs = (
+    <div className="panel-tabs lab-tabs" role="tablist">
+      {[['leverage', t('Leverage')], ['portfolio', t('Portfolio')]].map(([key, label]) => (
+        <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? 'on' : undefined}
+          onClick={() => setParams(key === 'portfolio' ? { tab: 'portfolio' } : {}, { replace: true })}>{label}</button>
+      ))}
+    </div>
+  );
+  return <LabErrorBoundary key={tab}>{tab === 'portfolio' ? <PortfolioLab tabs={tabs} /> : <StrategyLabPage tabs={tabs} />}</LabErrorBoundary>;
 }
 
-function StrategyLabPage() {
+function StrategyLabPage({ tabs }) {
   const [hist, setHist] = useState(null);
   const [err, setErr] = useState(null);
   const [s, setS] = useState(readSettings);
@@ -201,12 +129,12 @@ function StrategyLabPage() {
     set({ start: st, end: e >= range.last ? 'today' : e });
   };
 
-  if (err) return <div className="panel"><div className="error">{t('Failed to load: {err}', { err })}</div></div>;
-  if (!market || !win) return <div className="panel"><div className="loading">{t('Loading history…')}</div></div>;
+  if (err) return <div className="panel"><LabTitle tabs={tabs} /><div className="error">{t('Failed to load: {err}', { err })}</div></div>;
+  if (!market || !win) return <div className="panel"><LabTitle tabs={tabs} /><div className="loading">{t('Loading history…')}</div></div>;
 
   return (
     <>
-      <Controls s={s} set={set} ix={ix} range={range} usdkrw={hist.usdkrw} />
+      <Controls s={s} set={set} ix={ix} range={range} usdkrw={hist.usdkrw} tabs={tabs} />
       <p className="lab-intro">
         {isKo()
           ? <>레버리지 ETF에 매달 적립하면서 일부를 현금(미국 단기국채)으로 두고 정해진 비율로 리밸런싱했다면 어땠을지, 1985년 이후 <strong>모든 시작 월</strong>에 대해 다시 돌려 봅니다. 출시 전 기간은 지수의 일별 등락으로 펀드를 재구성했습니다(아래 "시뮬레이션 방법" 참고).</>
@@ -232,90 +160,28 @@ function StrategyLabPage() {
 }
 
 // ---- controls ------------------------------------------------------------------------------
-function Seg({ options, value, onChange }) {
-  return (
-    <div className="lab-seg">
-      {options.map(([v, label, title]) => (
-        <button key={v} className={`btn ${value === v ? '' : 'ghost'}`} onClick={() => onChange(v)} title={title}>{label}</button>
-      ))}
-    </div>
-  );
-}
-
 // Every setting in one card, kept in view (sticky) while scrolling: the index changes the
 // whole page; the rest change the plan sections (one start date, every start month, cash).
-function Controls({ s, set, ix, range, usdkrw }) {
+function Controls({ s, set, ix, range, usdkrw, tabs }) {
   const fund = ix.funds[s.L].ticker;
   const fx = usdkrw > 0 ? usdkrw : USDKRW_FALLBACK;
   return (
     <div className="panel lab-sticky">
-      <h2 style={{ margin: '0 0 8px' }}>{t('Strategy Lab')}</h2>
-      <div className="lab-controls compact">
-        <label><span>{t('Index')}</span>
-          <Seg value={s.index} onChange={v => set({ index: v })}
+      <LabTitle tabs={tabs} />
+      <LabControls s={s} set={set} range={range} lead={[
+        [t('Index'), (
+          <Seg label={t('Index')} value={s.index} onChange={v => set({ index: v })}
             options={Object.entries(INDEXES).map(([k, v]) => [k, t(v.label), `${v.funds[2].ticker} · ${v.funds[3].ticker}`])} />
-        </label>
-        <label><span>{t('Leverage')}</span>
-          <Seg value={s.L} onChange={v => set({ L: v })} options={[2, 3].map(L => [L, `${L}× ${ix.funds[L].ticker}`])} />
-        </label>
-        <label><span>{t('In the fund')}</span>
+        ), 1],
+        [t('Leverage'), <Seg label={t('Leverage')} value={s.L} onChange={v => set({ L: v })} options={[2, 3].map(L => [L, `${L}× ${ix.funds[L].ticker}`])} />, 1],
+        [t('In the fund'), (
           <div className="lab-share">
-            <input type="range" min={10} max={100} step={10} value={s.share} onChange={e => set({ share: Number(e.target.value) })} />
+            <input type="range" min={10} max={100} step={10} value={s.share} onChange={e => set({ share: Number(e.target.value) })}
+              aria-label={t('In the fund')} aria-valuetext={t('{share}% {fund} · {cash}% cash', { share: s.share, fund, cash: 100 - s.share })} />
             <strong>{t('{share}% {fund} · {cash}% cash', { share: s.share, fund, cash: 100 - s.share })}</strong>
           </div>
-        </label>
-        <label><span>{t('Rebalance')}</span>
-          <Seg value={s.period} onChange={v => set({ period: v })} options={PERIODS.map(([k, l]) => [k, t(l)])} />
-        </label>
-        <label className="lab-wide"><span>{t('Date range')}</span>
-          <div className="lab-range">
-            <MonthInput value={range.start} min={range.first} max={range.maxStart} label={t('From')} onCommit={v => set({ start: v })} />
-            <span>→</span>
-            <MonthInput value={range.end} min={ymAdd(range.start, MIN_MONTHS - 1)} max={range.last} label={t('To')}
-              onCommit={v => set({ end: v >= range.last ? 'today' : v })} />
-            <button className={`btn ${range.today ? '' : 'ghost'}`} onClick={() => set({ end: 'today' })}>{t('Today')}</button>
-          </div>
-          <div className="lab-range">
-            <strong className="lab-len">{fmtLength(range.months)}</strong>
-            {HORIZONS.map(y => {
-              // N years from the start; when the history runs out first, the last N years
-              // up to the latest month instead, so the button works from any start.
-              const n = y * 12;
-              const fits = ymAdd(range.start, n - 1) <= range.last;
-              const st = fits ? range.start : ymAdd(range.last, -(n - 1));
-              const e = fits ? ymAdd(range.start, n - 1) : range.last;
-              const possible = st >= range.first;
-              return (
-                <button key={y} className={`btn ${range.months === n ? '' : 'ghost'}`} disabled={!possible}
-                  title={!possible ? t('The history is shorter than {n} years', { n: y })
-                    : fits ? undefined : t('Fewer than {n} years after {start}: shows the last {n} years, {from} to {to}', { n: y, start: range.start, from: st, to: e })}
-                  onClick={() => set({ start: st, end: e >= range.last ? 'today' : e })}>{t('{n}y', { n: y })}</button>
-              );
-            })}
-          </div>
-        </label>
-        <label><span>{t('Initial investment')}</span>
-          <div className="lab-amount">
-            <select value={s.ccy} onChange={e => set({ ccy: e.target.value })} aria-label={t('Currency')}>
-              <option value="USD">$</option><option value="KRW">₩</option>
-            </select>
-            <AmountInput value={s.initial} onChange={v => set({ initial: v })} label={t('Initial investment')} />
-          </div>
-        </label>
-        <label><span>{t('Monthly investment')}</span>
-          <div className="lab-amount">
-            <AmountInput value={s.amount} onChange={v => set({ amount: v })} label={t('Monthly investment')} />
-          </div>
-        </label>
-        <label><span>{t('Tax on gains')}</span>
-          <Seg value={s.tax} onChange={v => set({ tax: v })}
-            options={[[true, t('Korea 22%'), t('22% on each year\'s gains above ₩2.5M, paid the next May')], [false, t('None')]]} />
-        </label>
-        <label><span>{t('Trading fee')}</span>
-          <Seg value={s.fee} onChange={v => set({ fee: v })}
-            options={FEES.map(f => [f, `${f}%`, t('Broker commission on each buy and sell of the fund')])} />
-        </label>
-      </div>
+        ), 2],
+      ]} />
       {totalPaid(s, range.months) > 0 && (
         <div className="lab-total">
           {t('{plan} from {from} to {to} ({length}): {paid} invested in total.', { plan: planText(s), from: range.start, to: range.today ? t('today') : range.end, length: fmtLength(range.months), paid: fmtMoney(totalPaid(s, range.months), s.ccy) })}
@@ -332,48 +198,6 @@ function Controls({ s, set, ix, range, usdkrw }) {
         {' '}{t('{fund}\'s {er}% yearly fee is already in its price.', { fund, er: (ix.funds[s.L].fee * 100).toFixed(2) })}
       </div>
     </div>
-  );
-}
-
-/**
- * A month box that only applies a finished date. While a year is being typed the browser
- * reports in-between values (0002, 0020, 0201 …); applying those moved the range and
- * redrew the box under the cursor. A value inside min–max is applied at once; anything
- * else waits for Enter or leaving the box, then is pulled into range (or put back).
- */
-function MonthInput({ value, min, max, onCommit, label }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  const whole = v => /^\d{4}-\d{2}$/.test(v);
-  const finish = () => {
-    if (whole(draft) && draft >= min && draft <= max) return;
-    if (whole(draft) && +draft.slice(0, 4) >= 1900) onCommit(clampYm(draft, min, max));
-    else setDraft(value);
-  };
-  return (
-    <input type="month" value={draft} min={min} max={max} aria-label={label}
-      onChange={e => { const v = e.target.value; setDraft(v); if (whole(v) && v >= min && v <= max && v !== value) onCommit(v); }}
-      onBlur={finish} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
-  );
-}
-
-/**
- * An amount box that keeps what you type: it can be emptied (counted as 0) and never shows
- * a leading zero ("05"), which a number input bound straight to a number does. Digits only;
- * shown with thousands separators.
- */
-function AmountInput({ value, onChange, label }) {
-  const fmt = v => (v ? Number(v).toLocaleString('en-US') : '');
-  const [text, setText] = useState(fmt(value));
-  // Follow changes made elsewhere (e.g. saved settings), but not while the box says the same.
-  useEffect(() => { if ((Number(text.replace(/,/g, '')) || 0) !== (Number(value) || 0)) setText(fmt(value)); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <input type="text" inputMode="numeric" value={text} placeholder="0" aria-label={label}
-      onChange={e => {
-        const digits = e.target.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '').slice(0, 13);
-        setText(digits ? Number(digits).toLocaleString('en-US') : '');
-        onChange(Number(digits) || 0);
-      }} />
   );
 }
 
@@ -481,7 +305,7 @@ function MarketPanel({ market, segs, ix, s, win, range, onRange, onScale }) {
             {segs.filter(g => g.kind === 'bear' && g.b >= a && g.a <= b).map(g => (
               <ReferenceArea key={g.a} x1={m.d[Math.max(g.a, a)]} x2={m.d[Math.min(g.b, b)]} fill="var(--red)" fillOpacity={0.1} stroke="none" ifOverflow="hidden" />
             ))}
-            <XAxis dataKey="d" stroke="var(--text-dim)" fontSize={11} minTickGap={48} tickFormatter={d => (b - a > 750 ? d.slice(0, 4) : d.slice(0, 7))} />
+            <XAxis dataKey="d" stroke="var(--text-dim)" fontSize={11} minTickGap={48} tickFormatter={d => (b - a > 2000 ? d.slice(0, 4) : d.slice(0, 7))} />
             <YAxis key={log ? 'log' : 'nominal'} scale={log ? 'log' : 'linear'} domain={log ? ['auto', 'auto'] : [0, 'auto']} allowDataOverflow stroke="var(--text-dim)" fontSize={11} width={56} tickFormatter={fmtX} />
             <ReferenceLine y={1} stroke="var(--text-dim)" strokeDasharray="2 4" />
             <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)' }} itemSorter={byValue}
@@ -593,16 +417,6 @@ function PhaseTick({ x, y, payload, rows }) {
   );
 }
 
-function Legend({ items }) {
-  return (
-    <div className="lab-legend">
-      {items.map(([k, label, dash]) => (
-        <span key={label}><i style={{ background: typeof k === 'number' ? LEV_COLOR[k] : k, ...(dash ? { height: 0, borderTop: `2px ${dash === 'dot' ? 'dotted' : 'dashed'} ${k}` } : {}) }} />{label}</span>
-      ))}
-    </div>
-  );
-}
-
 // ---- 2. one start date: the plan over time -----------------------------------------------
 function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }) {
   const m = market;
@@ -642,7 +456,7 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
       <div className="lab-head">
         <h2 style={{ margin: 0 }}>{t('Your plan from one start date')}</h2>
         <div className="lab-seg">
-          {presets.map(([d, l]) => <button key={l} className={`btn ${range.start === d ? '' : 'ghost'}`} onClick={() => moveStart(d)}>{t(l)}</button>)}
+          {presets.map(([d, l]) => <button key={l} className={`btn ${range.start === d ? '' : 'ghost'}`} aria-pressed={range.start === d} onClick={() => moveStart(d)}>{t(l)}</button>)}
         </div>
       </div>
       <p className="lab-note">
@@ -722,9 +536,6 @@ function PlanPanel({ market, segs, win, range, moveStart, s, plan, fund, bench }
     </div>
   );
 }
-
-// Tooltip rows, the one that earned most first.
-const byValue = item => -(Number(item.value) || 0);
 
 function PlanTip({ active, payload, label, money, fund, bench }) {
   if (!active || !payload?.length) return null;

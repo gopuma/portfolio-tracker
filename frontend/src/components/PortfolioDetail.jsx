@@ -5,7 +5,8 @@ import { useLiveQuotes } from '../useLiveQuotes.js';
 import MptPanel from './MptPanel.jsx';
 import PortfolioValueChart from './PortfolioValueChart.jsx';
 import PortfolioAnalytics from './PortfolioAnalytics.jsx';
-import { DividendCards, DividendTable, hasDividends, useDividendData, withLivePrices } from './DividendPanel.jsx';
+import { DividendCards, DividendTable, hasDividends, useDividendData, withLivePrices, fmtDate } from './DividendPanel.jsx';
+import { annualizedReturn } from '../inception.js';
 import { t, isKo } from '../i18n.jsx';
 
 function fmtNum(n, d = 2) {
@@ -211,6 +212,9 @@ export default function PortfolioDetail() {
     return_inception_with_cash: reprice(st.return_inception_with_cash, st.market_value, liveValue),
     return_ytd_with_cash: reprice(st.return_ytd_with_cash, st.market_value, liveValue),
   };
+  // Since the first purchase, per year: every buy and sale from its own date to today's
+  // securities value (live when the quotes are).
+  const annualized = annualizedReturn(data.inception?.flows, new Date().toISOString().slice(0, 10), tot.securities_value);
   // Weights follow the live values so the column still sums to 100%.
   if (overlaid && liveValue > 0) {
     for (const h of holdings) h.weight = (Number(h.market_value_base) || 0) / liveValue;
@@ -403,7 +407,12 @@ export default function PortfolioDetail() {
         />
         <Metric
           label="Inception" value={fmtPct(tot.return_inception)} color={cls(tot.return_inception)}
-          sub={hasCash && <CashInclSub value={tot.return_inception_with_cash} />}
+          caption={data.inception?.first_date && t('Since {date}', { date: fmtDate(data.inception.first_date) })}
+          sub={<>
+            <AnnualizedSub value={annualized} />
+            {hasCash && <div><CashInclSub value={tot.return_inception_with_cash} /></div>}
+          </>}
+          title={t('Inception: what the shares you hold are worth against what you paid for them. Annualized: the yearly rate that turns every purchase and sale, each from its own date, into today’s value (money-weighted), at today’s exchange rates. Shown after a year of history.')}
         />
         <Metric
           label="YTD" value={fmtPct(tot.return_ytd)} color={cls(tot.return_ytd)}
@@ -698,6 +707,18 @@ function CashInclSub({ value }) {
       <span style={{ color: 'var(--text-dim)', fontSize: 11 }}>{t('incl. cash')} </span>
       <span className={cls(value)} style={{ fontSize: 13, fontWeight: 600 }}>{fmtPct(value)}</span>
     </span>
+  );
+}
+
+// The Inception card's yearly figure; under a year of history there is none to show.
+function AnnualizedSub({ value }) {
+  return (
+    <div>
+      <span style={{ color: 'var(--text-dim)', fontSize: 11 }}>{t('annualized')} </span>
+      {value == null
+        ? <span style={{ color: 'var(--text-dim)', fontSize: 11 }}>{t('after a year')}</span>
+        : <span className={cls(value)} style={{ fontSize: 13, fontWeight: 600 }}>{fmtPct(value)}</span>}
+    </div>
   );
 }
 

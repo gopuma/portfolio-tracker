@@ -213,7 +213,7 @@ export default function BitcoinPanel({ reloadKey = 0 }) {
             return (
               <button
                 key={p.label}
-                className={`btn ${days === d ? '' : 'ghost'}`}
+                className={`btn ${days === d ? '' : 'ghost'}`} aria-pressed={days === d}
                 onClick={() => { setDays(d); setDraft(String(d)); }}
                 title={p.days == null ? t('All history both prices cover, from {date}', { date: chartStart }) : undefined}
               >

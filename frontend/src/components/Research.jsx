@@ -114,7 +114,7 @@ function ResearchBody({ data, currency, setCurrency, freq, setFreq, tab, setTab,
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{t('Currency')}</span>
             {CURRENCIES.map(c => (
-              <button key={c} className={`btn ${currency === c ? '' : 'ghost'}`} onClick={() => setCurrency(c)}>{c === 'native' ? t('Native') : c}</button>
+              <button key={c} className={`btn ${currency === c ? '' : 'ghost'}`} aria-pressed={currency === c} onClick={() => setCurrency(c)}>{c === 'native' ? t('Native') : c}</button>
             ))}
           </div>
         </div>
@@ -135,13 +135,13 @@ function ResearchBody({ data, currency, setCurrency, freq, setFreq, tab, setTab,
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
           <div style={{ display: 'flex', gap: 6 }}>
             {TABS.map(tb => (
-              <button key={tb.key} className={`btn ${tab === tb.key ? '' : 'ghost'}`} onClick={() => setTab(tb.key)}>{t(tb.label)}</button>
+              <button key={tb.key} className={`btn ${tab === tb.key ? '' : 'ghost'}`} aria-pressed={tab === tb.key} onClick={() => setTab(tb.key)}>{t(tb.label)}</button>
             ))}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', gap: 6 }}>
-              <button className={`btn ${freq === 'quarterly' ? '' : 'ghost'}`} onClick={() => setFreq('quarterly')}>{t('Quarterly 8Q')}</button>
-              <button className={`btn ${freq === 'annual' ? '' : 'ghost'}`} onClick={() => setFreq('annual')}>{t('Annual 5Y')}</button>
+              <button className={`btn ${freq === 'quarterly' ? '' : 'ghost'}`} aria-pressed={freq === 'quarterly'} onClick={() => setFreq('quarterly')}>{t('Quarterly 8Q')}</button>
+              <button className={`btn ${freq === 'annual' ? '' : 'ghost'}`} aria-pressed={freq === 'annual'} onClick={() => setFreq('annual')}>{t('Annual 5Y')}</button>
             </div>
             <label style={{ fontSize: 12, color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
               <input type="checkbox" checked={commonSize} onChange={e => setCommonSize(e.target.checked)} /> {t('Common-size %')}
